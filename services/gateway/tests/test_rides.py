@@ -163,3 +163,76 @@ def test_newer_database_is_left_untouched(path):
     with pytest.raises(NewerDatabase):
         RideStore(path)
     assert path.read_bytes() == before
+
+
+# ---- 指標とゴール後の心拍
+
+AFTER = {"samples": [{"s": s, "heartRateBpm": 170 if s < 5 else 150, "powerW": 0} for s in range(61)]}
+
+
+def put_after(c, data=AFTER, ride=ID, **kw):
+    return c.put(f"/api/rides/{ride}/recovery", json=data, **kw)
+
+
+def test_insights_for_each_ride(client):
+    put(client, body(count=600))
+    put(client, body(first=600, count=100, end=END))
+    [one] = client.get("/api/insights").json()
+    assert (one["id"], one["mode"], one["startedAtMs"]) == (ID, "mock", 1_790_000_000_000)
+    assert one["curve"][0] == {"durationS": 5, "watts": 80, "fromS": 0}
+    assert one["steady"]["state"] == "ok" and one["steady"]["heartRateBpm"] == 120
+    assert one["recovery"] is None
+
+
+def test_insights_leave_out_a_ride_in_progress(client):
+    put(client, body())
+    assert client.get("/api/insights").json() == []
+
+
+def test_insights_follow_later_changes(client):
+    put(client, body(end=END))
+    assert client.get("/api/insights").json()[0]["curve"][-1]["durationS"] == 5
+    put(client, body(first=10, count=10))
+    assert client.get("/api/insights").json()[0]["curve"][-1]["durationS"] == 15
+    client.delete(f"/api/rides/{ID}")
+    assert client.get("/api/insights").json() == []
+
+
+def test_recovery_is_kept_with_the_ride(client, path):
+    put(client, body(end=END))
+    client.get("/api/insights")
+    assert put_after(client).status_code == 204
+    assert put_after(client).status_code == 204
+    assert client.get("/api/insights").json()[0]["recovery"] == {"fromBpm": 170, "toBpm": 150, "dropBpm": 20, "pedaling": False}
+    client.delete(f"/api/rides/{ID}")
+    assert sqlite3.connect(path).execute("SELECT count(*) FROM recovery").fetchone() == (0,)
+
+
+def test_recovery_needs_a_finished_ride_and_valid_values(client):
+    assert put_after(client).status_code == 404
+    put(client, body())
+    assert put_after(client).status_code == 404
+    put(client, body(end=END))
+    for bad in ({}, {"samples": [{"s": -1, "heartRateBpm": 1, "powerW": 1}]}, {"samples": AFTER["samples"] * 3}):
+        assert put_after(client, bad).status_code == 422
+    assert put_after(client, headers={"Origin": "http://evil.example"}).status_code == 403
+
+
+def test_insights_and_recovery_need_a_session(path):
+    with client_for(app_for(path), login=False) as c:
+        assert c.get("/api/insights").status_code == 401
+        assert put_after(c).status_code == 401
+
+
+def test_rides_saved_by_the_first_version_are_kept(path):
+    store = RideStore(path)
+    with client_for(create_app(MockSource(), code=CODE, origins={ORIGIN}, static_dir=None, store=store)) as c:
+        put(c, body(end=END))
+    store.close()
+    db = sqlite3.connect(path)
+    db.executescript("DROP TABLE recovery; PRAGMA user_version = 1;")
+    db.close()
+    for _ in range(2):
+        with client_for(app_for(path)) as c:
+            assert len(c.get(f"/api/rides/{ID}").json()["samples"]) == 10
+            assert put_after(c).status_code == 204

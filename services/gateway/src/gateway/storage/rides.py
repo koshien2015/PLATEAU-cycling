@@ -12,7 +12,9 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-SCHEMA_VERSION = 1
+from ..analysis import Point, power_curve, recovery, steady
+
+SCHEMA_VERSION = 2
 # 途中保存がこれだけ来なければ、走行が途中で切れたとみなす
 INTERRUPTED_AFTER_S = 60
 
@@ -50,6 +52,15 @@ CREATE TABLE samples (
   PRIMARY KEY (ride_id, i)
 ) WITHOUT ROWID;
 """
+# 版ごとに足したもの。前の版のファイルには、足りない分だけを順に加える
+ADDED = {
+    2: """
+CREATE TABLE recovery (
+  ride_id TEXT PRIMARY KEY REFERENCES rides(id) ON DELETE CASCADE,
+  samples TEXT NOT NULL
+);
+""",
+}
 
 
 def _number(maximum: float, minimum: float = 0) -> object:
@@ -119,6 +130,17 @@ class RidePart(_Model):
     end: End | None
 
 
+class RecoverySample(_Model):
+    # ゴールからの秒
+    s: Annotated[float, _number(120)]
+    heartRateBpm: Annotated[float, _number(300)] | None
+    powerW: Watts | None
+
+
+class RecoveryPart(_Model):
+    samples: Annotated[list[RecoverySample], Field(min_length=1, max_length=120)]
+
+
 class NewerDatabase(Exception):
     pass
 
@@ -135,8 +157,10 @@ class RideStore:
             self._db.close()
             raise NewerDatabase(f"走行記録がこの版より新しい形式です: {path}")
         self._db.execute("PRAGMA foreign_keys = ON")
-        if version == 0:
-            self._db.executescript(f"BEGIN; {SCHEMA} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;")
+        if version < SCHEMA_VERSION:
+            steps = (SCHEMA if version == 0 else "") + "".join(sql for v, sql in ADDED.items() if v > version)
+            self._db.executescript(f"BEGIN; {steps} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;")
+        self._insights: dict[str, dict] = {}
 
     def close(self) -> None:
         self._db.close()
@@ -144,6 +168,7 @@ class RideStore:
     def save(self, ride_id: str, mode: str, part: RidePart) -> None:
         end = part.end
         with self._lock, self._db:
+            self._insights.pop(ride_id, None)
             self._db.execute(
                 "INSERT INTO rides VALUES (?,?,?,?,?,?,?,?,?,?,'riding',NULL,NULL,NULL,NULL,?)"
                 " ON CONFLICT (id) DO UPDATE SET updated_at = excluded.updated_at",
@@ -217,8 +242,40 @@ class RideStore:
         ]
         return {**found[0], "samples": samples}
 
+    def save_recovery(self, ride_id: str, part: RecoveryPart) -> bool:
+        """ゴール後の心拍。終わった走行がなければ False"""
+        with self._lock, self._db:
+            self._insights.pop(ride_id, None)
+            return self._db.execute(
+                "INSERT INTO recovery SELECT id, ? FROM rides WHERE id = ? AND status = 'finished'"
+                " ON CONFLICT (ride_id) DO UPDATE SET samples = excluded.samples",
+                (_dump([[s.s, s.heartRateBpm, s.powerW] for s in part.samples]), ride_id),
+            ).rowcount > 0
+
+    def insights(self) -> list[dict]:
+        """走行ごとの指標。新しい順。走行中のものは含めない"""
+        return [self._insight(r) for r in self.rides() if r["status"] != "riding"]
+
+    def _insight(self, ride: dict) -> dict:
+        with self._lock:
+            known = self._insights.get(ride["id"])
+            if known:
+                return known
+            rows = self._db.execute(
+                "SELECT elapsed_s, speed_kph, power_w, heart_rate_bpm FROM samples WHERE ride_id = ? ORDER BY i", (ride["id"],)
+            ).fetchall()
+            after = self._db.execute("SELECT samples FROM recovery WHERE ride_id = ?", (ride["id"],)).fetchone()
+            points = [Point(*r) for r in rows]
+            found = self._insights[ride["id"]] = {
+                "id": ride["id"], "startedAtMs": ride["startedAtMs"], "mode": ride["mode"],
+                "curve": power_curve(points), "steady": steady(points),
+                "recovery": recovery(json.loads(after["samples"])) if after else None,
+            }
+            return found
+
     def delete(self, ride_id: str) -> bool:
         with self._lock, self._db:
+            self._insights.pop(ride_id, None)
             return self._db.execute("DELETE FROM rides WHERE id = ?", (ride_id,)).rowcount > 0
 
 

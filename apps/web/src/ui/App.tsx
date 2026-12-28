@@ -4,7 +4,9 @@ import { ME } from '../ride/race'
 import { availableRoutes } from '../route/catalog'
 import { createRideScene, type Quality, type RideScene, type SceneStatus, type Viewpoint } from '../scene/scene'
 import { createTelemetryClient, openSession, type TelemetryClient, type TelemetryView } from '../telemetry/client'
-import type { SavedRideDetail } from '../history/api'
+import { getRide, type SavedRideDetail } from '../history/api'
+import { newBests } from '../history/insights'
+import type { LaneKey } from '../history/series'
 import { ConnectCode } from './ConnectCode'
 import type { SaveState } from '../history/recorder'
 import { climbsOf, createAnnouncer, stretchAt, type Announcement } from './events'
@@ -12,16 +14,19 @@ import {
   QualitySelect, RIVAL, WEIGHT, loadQuality, loadRival, loadViewpoint, loadWeight, parseRival, parseWeight,
   saveQuality, saveRival, saveViewpoint, saveWeight,
 } from './Controls'
-import { formatKm, formatTime } from './format'
+import { formatKm, formatLength, formatTime } from './format'
 import { GhostPicker } from './GhostPicker'
-import { History } from './History'
+import { History, canReplay } from './History'
 import { Hud } from './Hud'
 import { MockPanel } from './MockPanel'
 import { Banner, Confetti, Countdown, RaceBoard, RaceResults, type BannerProps } from './Race'
-import { ReplayView } from './Replay'
+import { ReplayView, type ReplayDisplay } from './Replay'
+import { Review } from './Review'
 import { StartScreen, type RaceStyle } from './StartScreen'
 import { StretchCard } from './Stretch'
 import { useGhosts } from './useGhosts'
+import { useInsights } from './useInsights'
+import { useRecovery } from './useRecovery'
 import { useReplay } from './useReplay'
 import { useRideLoop, type PauseReason } from './useRideLoop'
 import { useWakeLock } from './useWakeLock'
@@ -108,16 +113,19 @@ export function App() {
   const [viewpoint, setViewpoint] = useState<Viewpoint>(loadViewpoint)
   const [countdown, setCountdown] = useState<number | null>(null)
   const [history, setHistory] = useState(false)
-  const [replay, setReplay] = useState<SavedRideDetail | null>(null)
+  const [replaying, setReplaying] = useState<{ saved: SavedRideDetail; fromS: number } | null>(null)
+  const replay = replaying?.saved ?? null
+  const [review, setReview] = useState<SavedRideDetail | null>(null)
+  const [lanes, setLanes] = useState<LaneKey[]>(['heartRate', 'power'])
   const [replayView, setReplayView] = useState<Viewpoint>('chase')
-  const [gauges, setGauges] = useState(true)
+  const [display, setDisplay] = useState<ReplayDisplay>('chart')
 
   const [mode, setMode] = useState<'mock' | 'ble'>()
   const [stamp, setStamp] = useState('false false')
   const past = useGhosts({ route, laps: sky ? laps : 1, mode, picked, wanted: style === 'ghost', stamp })
   const cpus = !sky || style === 'solo' ? 0 : style === 'cpu' ? MAX_GHOSTS : fill ? MAX_GHOSTS - past.line.length : 0
 
-  const { ride, view, pauseReason, averageW, race, saving, act } = useRideLoop(replay ? null : scene, client, route
+  const { ride, view, pauseReason, averageW, race, saving, rideId, act } = useRideLoop(replay ? null : scene, client, route
     ? {
         route,
         laps: sky ? laps : 1,
@@ -128,7 +136,20 @@ export function App() {
         viewpoint: sky ? viewpoint : 'eye',
       }
     : null)
-  const replaying = useReplay(scene, route ?? null, replay, replayView, mapStatus.kind === 'ready')
+  const player = useReplay(scene, route ?? null, replay, replaying?.fromS ?? 0, replayView, mapStatus.kind === 'ready')
+  const recovery = useRecovery(client, ride.phase === 'finished' ? rideId : null)
+  const insights = useInsights(review !== null || saving === 'saved', `${review?.id} ${rideId} ${saving} ${recovery?.phase === 'saved'}`)
+  const watch = (saved: SavedRideDetail, fromS = 0) => {
+    setHistory(false)
+    setReview(null)
+    setRouteId(saved.routeId)
+    setReplaying({ saved, fromS })
+  }
+  const lookBack = (saved: SavedRideDetail) => {
+    setHistory(false)
+    setReplaying(null)
+    setReview(saved)
+  }
   const latestMode = view.latest?.mode
   useEffect(() => {
     if (latestMode) setMode(latestMode)
@@ -143,7 +164,7 @@ export function App() {
     setBestBefore(best.current)
     act('start')
   }
-  useWakeLock(ride.phase === 'riding' || replaying?.playing === true)
+  useWakeLock(ride.phase === 'riding' || recovery?.phase === 'measuring' || player?.playing === true)
 
   useEffect(() => {
     let closed = false
@@ -256,6 +277,9 @@ export function App() {
   const riding = ride.phase === 'riding' || ride.phase === 'paused'
   const stretch = riding && sky ? stretchAt({ lapM: route.lengthM, laps, climbs }, ride.distanceM) : null
   const done = ride.phase === 'finished' || ride.phase === 'ended'
+  const bests = done && rideId && insights.all ? newBests(insights.all, rideId) : []
+  const dropBpm = insights.all?.find((r) => r.id === rideId)?.recovery?.dropBpm
+  const recorded = review && routes.find((r) => r.id === review.routeId)
 
   return (
     <>
@@ -282,7 +306,7 @@ export function App() {
         {ride.phase === 'idle' && countdown === null && !replay && view.link === 'open' && (
           <button type="button" data-testid="open-history" onClick={() => setHistory(true)}>走行記録</button>
         )}
-        {!riding && (!replay || gauges) && qualitySelect}
+        {!riding && (!replay || display !== 'none') && qualitySelect}
         {sky && !replay && (
           <button
             type="button"
@@ -351,11 +375,8 @@ export function App() {
         <div className="pause-screen">
           <History
             routes={routes}
-            onReplay={(saved) => {
-              setHistory(false)
-              setRouteId(saved.routeId)
-              setReplay(saved)
-            }}
+            onReplay={watch}
+            onReview={lookBack}
             onClose={() => setHistory(false)}
           />
         </div>
@@ -368,11 +389,19 @@ export function App() {
           />
         </div>
       )}
-      {replay && replaying && (
+      {replay && player && (
         <ReplayView
-          saved={replay} route={route} climbs={climbs} control={replaying}
-          viewpoint={replayView} onViewpoint={setReplayView} gauges={gauges} onGauges={setGauges}
-          onClose={() => { setReplay(null); setHistory(true) }}
+          saved={replay} route={route} climbs={climbs} control={player}
+          viewpoint={replayView} onViewpoint={setReplayView} display={display} onDisplay={setDisplay}
+          lanes={lanes} onLanes={setLanes}
+          onReview={() => lookBack(replay)} onClose={() => { setReplaying(null); setHistory(true) }}
+        />
+      )}
+      {review && ride.phase === 'idle' && view.link !== 'unauthorized' && (
+        <Review
+          saved={review} route={recorded && canReplay(review, recorded) ? recorded : null} insights={insights}
+          lanes={lanes} onLanes={setLanes} onReplay={(fromS) => watch(review, fromS)}
+          onClose={() => { setReview(null); setHistory(true) }}
         />
       )}
 
@@ -389,9 +418,31 @@ export function App() {
           {ride.phase === 'finished' && bestBefore !== null && ride.rideTimeS < bestBefore && (
             <p className="new-best" data-testid="new-best">自己ベストを {(bestBefore - ride.rideTimeS).toFixed(1)} 秒更新</p>
           )}
+          {bests.length > 0 && (
+            <p className="new-best" data-testid="power-best">
+              パワー自己ベスト：{bests.map((c) => `${formatLength(c.durationS)} ${Math.round(c.watts)} W`).join('・')}
+            </p>
+          )}
+          {recovery?.phase === 'measuring' && (
+            <p className="cooldown" role="status" data-testid="recovery">
+              バイクに座ったまま足を止めてください。1 分で心拍がどれだけ下がるかを測っています（残り {recovery.leftS} 秒）
+            </p>
+          )}
+          {recovery?.phase === 'saved' && dropBpm !== undefined && (
+            <p className="cooldown" role="status" data-testid="recovery">ゴール後 1 分の心拍：<b>{dropBpm > 0 ? `−${dropBpm}` : dropBpm < 0 ? `＋${-dropBpm}` : '±0'}</b> bpm</p>
+          )}
           {saving && <p className={saving === 'failing' ? 'error' : 'note'} role="status" data-testid="saving">{SAVING_TEXT[saving]}</p>}
           <div className="choices">
             <button type="button" onClick={toStart}>最初に戻る</button>
+            <button
+              type="button" data-testid="look-back" disabled={saving !== 'saved' || !rideId}
+              onClick={() => {
+                toStart()
+                getRide(rideId!).then(lookBack, () => setHistory(true))
+              }}
+            >
+              振り返る
+            </button>
             <button type="button" className="primary" disabled={!canRide || (style === 'ghost' && past.state !== 'ready')} onClick={() => { toStart(); begin() }}>もう一度走る</button>
           </div>
         </div>
@@ -419,12 +470,12 @@ export function App() {
       {stretch && <StretchCard key={`${stretch.kind}${stretch.from}`} route={route} stretch={stretch} />}
       {riding && race && showRanks && <RaceBoard list={race.standings} draft={race.draft} />}
 
-      <div className="bottom" data-riding={riding || (replaying !== null && gauges)}>
+      <div className="bottom" data-riding={riding || (player !== null && display === 'gauges')}>
         {riding && <Hud ride={ride} view={view} mock={mock} route={route} laps={sky ? laps : 1} rivals={race?.standings ?? []} rivalW={race && cpus > 0 ? rivalW : null} />}
-        {replay && replaying && gauges && (
+        {replay && player && display === 'gauges' && (
           <Hud
-            ride={replaying.moment.ride} view={replaying.moment} mock={replay.mode === 'mock'} route={route} laps={replay.laps}
-            rivals={replaying.moment.standings} rivalW={replay.rivalW}
+            ride={player.moment.ride} view={player.moment} mock={replay.mode === 'mock'} route={route} laps={replay.laps}
+            rivals={player.moment.standings} rivalW={replay.rivalW}
           />
         )}
         <div ref={credit} className="credit" />

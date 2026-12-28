@@ -23,6 +23,8 @@ export interface RideSnapshot {
   race: RaceSnapshot | null
   /** 走行記録の保存。まだ走っていなければ null */
   saving: SaveState | null
+  /** 保存した走行の番号 */
+  rideId: string | null
 }
 
 export interface RaceSnapshot {
@@ -82,7 +84,7 @@ export function useRideLoop(scene: RideScene | null, client: TelemetryClient | n
   const joules = useRef(0)
   const recorder = useRef<Recorder | null>(null)
   const cranks = useRef(new Map<string, number>())
-  const [snapshot, setSnapshot] = useState<RideSnapshot>({ ride: initialRide, view: noView, pauseReason: null, averageW: 0, race: null, saving: null })
+  const [snapshot, setSnapshot] = useState<RideSnapshot>({ ride: initialRide, view: noView, pauseReason: null, averageW: 0, race: null, saving: null, rideId: null })
 
   const publish = useCallback(() => {
     setSnapshot({
@@ -92,6 +94,7 @@ export function useRideLoop(scene: RideScene | null, client: TelemetryClient | n
       averageW: averageOf(ride.current, joules.current),
       race: race.current && { standings: standings(race.current, ride.current), draft: race.current.draft, results: results.current },
       saving: recorder.current?.state() ?? null,
+      rideId: recorder.current?.id ?? null,
     })
   }, [client])
 

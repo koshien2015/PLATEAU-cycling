@@ -25,8 +25,10 @@ export interface ReplayControl {
   seek(elapsedS: number): void
 }
 
-/** 記録を再生して 3D の街に描く。地図の準備ができるまでは進めない */
-export function useReplay(scene: RideScene | null, route: Route | null, saved: SavedRideDetail | null, viewpoint: Viewpoint, ready: boolean): ReplayControl | null {
+/** 記録を fromS から再生して 3D の街に描く。地図の準備ができるまでは進めない */
+export function useReplay(
+  scene: RideScene | null, route: Route | null, saved: SavedRideDetail | null, fromS: number, viewpoint: Viewpoint, ready: boolean,
+): ReplayControl | null {
   const replay = useMemo(() => saved && createReplay(saved), [saved])
   const clock = useRef(0)
   const settle = useRef(false)
@@ -37,12 +39,12 @@ export function useReplay(scene: RideScene | null, route: Route | null, saved: S
   const [elapsedS, setElapsedS] = useState(0)
 
   useEffect(() => {
-    clock.current = 0
+    clock.current = fromS
     settle.current = true
-    setElapsedS(0)
+    setElapsedS(fromS)
     setPlaying(true)
     setSpeed(1)
-  }, [replay])
+  }, [replay, fromS])
 
   useEffect(() => {
     if (!replay || !scene || !route) return

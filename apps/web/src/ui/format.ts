@@ -6,6 +6,9 @@ export function formatTime(seconds: number): string {
   return h ? `${h}:${pad(mmss[0]!)}:${pad(mmss[1]!)}` : `${mmss[0]}:${pad(mmss[1]!)}`
 }
 
+/** 5 秒、1 分、20 分のような、切りのよい長さ */
+export const formatLength = (s: number) => (s < 60 ? `${s}秒` : `${Math.round(s / 60)}分`)
+
 export const formatKm = (m: number) => (Math.floor(m / 10) / 100).toFixed(2)
 
 /** タイム差の大きさ。どちらが前かは、並び順で示す */

@@ -14,7 +14,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from ..protocol.telemetry import Aggregator
 from ..sensors.base import SensorSource
 from ..sensors.mock import MockScenario, MockSource
-from ..storage.rides import RideId, RidePart, RideStore
+from ..storage.rides import RecoveryPart, RideId, RidePart, RideStore
 from .security import COOKIE, SESSION_S, Sessions, TooManyAttempts
 
 TELEMETRY_INTERVAL_S = 0.25
@@ -102,6 +102,17 @@ def create_app(
         if ride is None:
             raise HTTPException(404)
         return ride
+
+    @app.put(
+        "/api/rides/{ride_id}/recovery", status_code=204, dependencies=[Depends(check_origin), Depends(check_session)]
+    )
+    def save_recovery(ride_id: RideId, part: RecoveryPart, rides: RideStore = Depends(rides_store)) -> None:
+        if not rides.save_recovery(ride_id, part):
+            raise HTTPException(404)
+
+    @app.get("/api/insights", dependencies=[Depends(check_session)])
+    def list_insights(rides: RideStore = Depends(rides_store)) -> list[dict]:
+        return rides.insights()
 
     @app.delete("/api/rides/{ride_id}", status_code=204, dependencies=[Depends(check_origin), Depends(check_session)])
     def delete_ride(ride_id: RideId, rides: RideStore = Depends(rides_store)) -> None:

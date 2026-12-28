@@ -19,7 +19,12 @@ export const when = (ms: number) =>
 const whole = (v: number | null, unit: string) => (v === null ? '—' : `${Math.round(v)} ${unit}`)
 
 /** PC に保存した走行の一覧 */
-export function History({ routes, onReplay, onClose }: { routes: Route[]; onReplay: (ride: SavedRideDetail) => void; onClose: () => void }) {
+export function History({ routes, onReplay, onReview, onClose }: {
+  routes: Route[]
+  onReplay: (ride: SavedRideDetail) => void
+  onReview: (ride: SavedRideDetail) => void
+  onClose: () => void
+}) {
   const [rides, setRides] = useState<SavedRide[] | 'loading' | 'failed'>('loading')
   const [asking, setAsking] = useState<string | null>(null)
   const [message, setMessage] = useState('')
@@ -38,10 +43,10 @@ export function History({ routes, onReplay, onClose }: { routes: Route[]; onRepl
   }
 
   const [opening, setOpening] = useState(false)
-  const open = (id: string) => {
+  const open = (id: string, then: (ride: SavedRideDetail) => void) => {
     setOpening(true)
     setMessage('')
-    getRide(id).then(onReplay, () => {
+    getRide(id).then(then, () => {
       setOpening(false)
       setMessage('走行を読み込めませんでした。もう一度試してください。')
     })
@@ -79,10 +84,11 @@ export function History({ routes, onReplay, onClose }: { routes: Route[]; onRepl
                 <div><dt>心拍</dt><dd>{whole(r.averageHeartRateBpm, 'bpm')}</dd></div>
               </dl>
               {canReplay(r, routeOf(r)) ? (
-                <button type="button" className="primary" disabled={opening} onClick={() => open(r.id)}>見る</button>
+                <button type="button" className="primary" disabled={opening} onClick={() => open(r.id, onReplay)}>見る</button>
               ) : (
                 <span>コースが変わり<br />再生できません</span>
               )}
+              <button type="button" disabled={opening} onClick={() => open(r.id, onReview)}>分析</button>
               {asking === r.id ? (
                 <button type="button" className="danger" onClick={() => void remove(r.id)}>本当に消す</button>
               ) : (

@@ -1,3 +1,5 @@
+import type { Insight } from './insights'
+import type { RecoverySample } from './recovery'
 import type { RideEnd, RideMeta, RidePart, RideSample, SendResult } from './recorder'
 
 export interface SavedRide extends RideMeta {
@@ -20,12 +22,17 @@ export interface SavedRideDetail extends SavedRide {
 const TIMEOUT_MS = 10_000
 
 /** 再起動後のコード待ち (401) や古い gateway (404・405) では、あとで受け付けられるので送り直す */
-export async function sendPart(id: string, part: RidePart): Promise<SendResult> {
+export const sendPart = (id: string, part: RidePart): Promise<SendResult> => put(`/api/rides/${id}`, part)
+
+/** ゴールのあと 1 分の心拍 */
+export const sendRecovery = (id: string, samples: RecoverySample[]): Promise<SendResult> => put(`/api/rides/${id}/recovery`, { samples })
+
+async function put(url: string, body: unknown): Promise<SendResult> {
   try {
-    const res = await fetch(`/api/rides/${id}`, {
+    const res = await fetch(url, {
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(part),
+      body: JSON.stringify(body),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     })
     if (res.ok) return 'ok'
@@ -35,11 +42,14 @@ export async function sendPart(id: string, part: RidePart): Promise<SendResult> 
   }
 }
 
-export async function listRides(): Promise<SavedRide[]> {
-  const res = await fetch('/api/rides', { signal: AbortSignal.timeout(TIMEOUT_MS) })
+async function get<T>(url: string): Promise<T> {
+  const res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) })
   if (!res.ok) throw new Error(`走行記録を取得できません (${res.status})`)
   return res.json()
 }
+export const listRides = () => get<SavedRide[]>('/api/rides')
+export const getRide = (id: string) => get<SavedRideDetail>(`/api/rides/${id}`)
+export const listInsights = () => get<Insight[]>('/api/insights')
 
 export async function deleteRide(id: string): Promise<boolean> {
   try {
@@ -48,10 +58,4 @@ export async function deleteRide(id: string): Promise<boolean> {
   } catch {
     return false
   }
-}
-
-export async function getRide(id: string): Promise<SavedRideDetail> {
-  const res = await fetch(`/api/rides/${id}`, { signal: AbortSignal.timeout(TIMEOUT_MS) })
-  if (!res.ok) throw new Error(`走行記録を取得できません (${res.status})`)
-  return res.json()
 }

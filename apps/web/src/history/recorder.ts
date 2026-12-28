@@ -48,6 +48,8 @@ export type SendResult = 'ok' | 'retry' | 'rejected'
 export type SaveState = 'saving' | 'saved' | 'failing' | 'skipped'
 
 export interface Recorder {
+  /** 保存先での番号 */
+  readonly id: string
   /** 走っている間、毎フレーム呼ぶ */
   tick(dtS: number, now: () => Omit<RideSample, 'elapsedS'>): void
   finish(end: RideEnd, now: () => Omit<RideSample, 'elapsedS'>): void
@@ -117,6 +119,7 @@ export function createRecorder(meta: RideMeta, send: (id: string, part: RidePart
   }
 
   return {
+    id,
     tick(dtS, now) {
       if (end) return
       if (count === 0) add(now())

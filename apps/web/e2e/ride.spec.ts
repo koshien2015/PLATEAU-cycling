@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Page } from '@playwright/test'
+import { SPEED_MODEL_VERSION } from '../src/ride/ride'
 import { loadRoute } from '../src/route/route'
 import { expect, test, type Gateway } from './fixtures'
 
@@ -344,7 +345,7 @@ test.describe('過去の自分とのレース', () => {
     const res = await page.request.put(`${gateway.origin}/api/rides/${String(n).repeat(32)}`, {
       headers: { Origin: gateway.origin },
       data: {
-        startedAtMs: Date.now() - n * 86_400_000, routeId: 'sample-sky', routeVersion: version, lengthM, laps: 1, speedModel: 3, rivalW: null,
+        startedAtMs: Date.now() - n * 86_400_000, routeId: 'sample-sky', routeVersion: version, lengthM, laps: 1, speedModel: SPEED_MODEL_VERSION, rivalW: null,
         rivals: [], first: 0, samples, end: { status, timeS, distanceM: lengthM, averageW: 80, results: null },
       },
     })
@@ -352,7 +353,7 @@ test.describe('過去の自分とのレース', () => {
   }
 
   test('記録がなければ知らせ、あれば選んだ自分と走り、更新を知らせる', async ({ page, gateway }) => {
-    test.setTimeout(170_000)
+    test.setTimeout(250_000)
     await open(page, gateway)
     await id(page, 'style-ghost').click()
     await expect(id(page, 'no-ghosts')).toBeVisible()
@@ -400,8 +401,17 @@ test.describe('過去の自分とのレース', () => {
     const [saved] = await (await page.request.get(`${gateway.origin}/api/rides`)).json()
     expect(saved).toMatchObject({ status: 'finished', rivalW: null, rivals: [{ id: 'ghost1', name: '自己ベスト' }] })
 
+    await expect(id(page, 'power-best')).toContainText('5秒 300 W')
+
+    // ゴールのあと 1 分の心拍を測って、走行に加える
+    await expect(id(page, 'recovery')).toContainText('足を止めて')
+    await expect(id(page, 'recovery')).toContainText('ゴール後 1 分の心拍', { timeout: 80_000 })
+    await id(page, 'look-back').click()
+    await expect(id(page, 'fitness-recovery')).toContainText('112 → 112 bpm')
+    await id(page, 'review-close').click()
+    await id(page, 'history').getByRole('button', { name: '閉じる' }).click()
+
     // 今の走行が、次からの候補に入る
-    await page.getByRole('button', { name: '最初に戻る' }).click()
     await id(page, 'pick-ghosts').click()
     await expect(id(page, 'ghost-choice')).toHaveCount(3)
   })
@@ -472,6 +482,18 @@ test.describe('走行記録', () => {
     await page.getByRole('button', { name: '見る' }).click()
     await expect(id(page, 'replay')).toContainText('模擬センサー')
     await expect(id(page, 'rank')).toHaveText('2')
+
+    // グラフを押すと、その場面に移る。値も再生位置に合わせて変わる
+    await expect(id(page, 'value-power')).toContainText('80')
+    const plot = (await id(page, 'plot').boundingBox())!
+    await page.mouse.click(plot.x + plot.width * 0.8, plot.y + 20)
+    await expect(id(page, 'value-power')).toContainText('120')
+    await id(page, 'lane-rank').click()
+    await expect(id(page, 'value-rank')).toContainText('2')
+
+    await id(page, 'replay-display').selectOption('gauges')
+    await expect(id(page, 'ride-chart')).toHaveCount(0)
+    await id(page, 'replay-seek').fill('0')
     await moved(page, 0)
     await id(page, 'replay-play').click()
     const stopped = await num(page, 'distance')
@@ -493,5 +515,53 @@ test.describe('走行記録', () => {
     await expect(id(page, 'history')).toBeVisible()
     await page.getByRole('button', { name: '閉じる' }).click()
     await expect(id(page, 'start')).toBeEnabled()
+  })
+
+  test('グラフと指標を見て、気になる場面のリプレイを開ける', async ({ page, gateway }) => {
+    await page.goto(gateway.url)
+    await expect(id(page, 'start')).toBeEnabled()
+    const add = async (n: number, daysAgo: number, heartRateBpm: number, burstW: number) => {
+      const samples = Array.from({ length: 600 }, (_, i) => ({
+        elapsedS: i, timeS: i, distanceM: i, speedKph: 3.6, powerW: i >= 300 && i < 305 ? burstW : 90, heartRateBpm, cadenceRpm: 75, x: 0, others: [],
+      }))
+      const res = await page.request.put(`${gateway.origin}/api/rides/${String(n).repeat(32)}`, {
+        headers: { Origin: gateway.origin },
+        data: {
+          startedAtMs: Date.now() - daysAgo * 86_400_000, routeId: 'sample', routeVersion: 1, lengthM: 1192, laps: 1, speedModel: 3, rivalW: null,
+          rivals: [], first: 0, samples, end: { status: 'finished', timeS: 599, distanceM: 599, averageW: 90, results: null },
+        },
+      })
+      expect(res.status()).toBe(204)
+    }
+    await add(1, 3, 150, 200)
+    await add(2, 0, 145, 250)
+
+    await id(page, 'open-history').click()
+    await rides(page).first().getByRole('button', { name: '分析' }).click()
+    await expect(id(page, 'curve-5')).toContainText('250')
+    await expect(id(page, 'curve-5')).toContainText('この走行')
+    await expect(id(page, 'curve-1200')).toHaveCount(0)
+    await expect(id(page, 'fitness-heartRate')).toContainText('145')
+    await expect(id(page, 'fitness-heartRate')).toContainText('−5')
+    await expect(id(page, 'fitness-recovery')).toContainText('測っていません')
+    await expect(id(page, 'doubt')).toHaveCount(0)
+    for (const el of await id(page, 'review').locator('button').all()) {
+      const box = (await el.boundingBox())!
+      expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44)
+    }
+
+    const plot = (await id(page, 'plot').boundingBox())!
+    await page.mouse.click(plot.x + plot.width / 2, plot.y + 20)
+    await expect(id(page, 'replay-close')).toBeVisible()
+    // 押した場面に移るまで、少し間がある
+    await expect.poll(async () => Number(await id(page, 'replay-seek').inputValue())).toBeGreaterThan(290)
+    await id(page, 'replay-review').click()
+
+    await id(page, 'curve-5').getByRole('button').click()
+    await expect(id(page, 'replay-close')).toBeVisible()
+    expect(Number(await id(page, 'replay-seek').inputValue())).toBeGreaterThanOrEqual(300)
+    await id(page, 'replay-review').click()
+    await id(page, 'review-close').click()
+    await expect(rides(page)).toHaveCount(2)
   })
 })
