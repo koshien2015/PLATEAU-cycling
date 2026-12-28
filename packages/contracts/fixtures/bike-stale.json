@@ -1,0 +1,1 @@
+{"type":"telemetry","version":1,"seq":44,"timestampMs":1798416003500,"mode":"ble","powerW":null,"cadenceRpm":null,"heartRateBpm":113,"sensorSpeedKph":null,"powerAgeMs":3250,"cadenceAgeMs":3250,"heartRateAgeMs":400,"bikeState":"stale","heartRateState":"connected"}

@@ -1,0 +1,29 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Telemetry v1",
+  "description": "gateway からブラウザへ送る計測値。不明・古い値は null にし、0 で埋めない。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "type", "version", "seq", "timestampMs", "mode",
+    "powerW", "cadenceRpm", "heartRateBpm", "sensorSpeedKph",
+    "powerAgeMs", "cadenceAgeMs", "heartRateAgeMs",
+    "bikeState", "heartRateState"
+  ],
+  "properties": {
+    "type": { "const": "telemetry" },
+    "version": { "const": 1 },
+    "seq": { "type": "integer", "minimum": 1 },
+    "timestampMs": { "type": "integer", "description": "PC の時刻。表示用で、経過時間の計算には使わない" },
+    "mode": { "enum": ["mock", "ble"] },
+    "powerW": { "type": ["number", "null"], "minimum": 0 },
+    "cadenceRpm": { "type": ["number", "null"], "minimum": 0 },
+    "heartRateBpm": { "type": ["number", "null"], "minimum": 0 },
+    "sensorSpeedKph": { "type": ["number", "null"], "minimum": 0 },
+    "powerAgeMs": { "type": ["integer", "null"], "minimum": 0 },
+    "cadenceAgeMs": { "type": ["integer", "null"], "minimum": 0 },
+    "heartRateAgeMs": { "type": ["integer", "null"], "minimum": 0 },
+    "bikeState": { "enum": ["disconnected", "connecting", "connected", "stale"] },
+    "heartRateState": { "enum": ["disconnected", "connecting", "connected", "stale"] }
+  }
+}
