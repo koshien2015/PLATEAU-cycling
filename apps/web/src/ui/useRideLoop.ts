@@ -4,7 +4,8 @@ import { sendPart } from '../history/api'
 import { createRecorder, type Recorder, type RideSample, type SaveState } from '../history/recorder'
 import { MAX_GAP_S, SPEED_MODEL_VERSION, initialRide, reduceRide, stepRide, type RideAction, type RideState } from '../ride/ride'
 import { gradeAt, type Route } from '../route/route'
-import { CHASE, type RideScene, type Viewpoint } from '../scene/scene'
+import { blocksView } from '../scene/camera'
+import type { RideScene, Viewpoint } from '../scene/scene'
 import type { RiderView } from '../scene/riderPrimitive'
 import type { TelemetryClient, TelemetryView } from '../telemetry/client'
 
@@ -47,21 +48,17 @@ function ridersIn(
   race: Race | null, me: RideState, view: TelemetryView, viewpoint: Viewpoint, x: number,
   turn: (id: string, rpm: number) => number,
 ): RiderView[] {
-  const chase = viewpoint === 'chase'
   const moving = me.phase === 'riding'
   const rpm = moving && (view.powerW ?? 0) > 0 ? (view.cadenceRpm ?? 75) : 0
-  const mine: RiderView = { ...ME, name: '', s: me.distanceM, x, crank: turn(ME.id, rpm), visible: chase }
-  const cameraS = me.distanceM - (chase ? CHASE.back : 0)
+  const mine: RiderView = { ...ME, name: '', s: me.distanceM, x, crank: turn(ME.id, rpm), visible: viewpoint !== 'eye' }
   return [
     mine,
     ...(race?.cpus ?? []).map((c) => {
-      const near = c.ride.distanceM - cameraS
       const running = (moving || me.phase === 'finished') && c.ride.filteredPowerW > 5
       return {
         id: c.id, name: c.name, color: c.color, s: c.ride.distanceM, x: c.x,
         crank: turn(c.id, running ? 68 + (14 * c.ride.filteredPowerW) / race!.baseW : 0),
-        // 目の前をふさぐ選手は描かない
-        visible: near > -1 && !(near < (chase ? 3 : 1.6) && Math.abs(c.x - x * (chase ? 0.7 : 1)) < 0.9),
+        visible: !blocksView(viewpoint, me.distanceM, x, { s: c.ride.distanceM, x: c.x }),
       }
     }),
   ]

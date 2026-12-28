@@ -24,7 +24,8 @@ const CELLS = 20
 
 interface Props {
   ride: RideState
-  view: TelemetryView
+  view: Pick<TelemetryView, 'powerW' | 'heartRateBpm' | 'cadenceRpm'>
+  mock: boolean
   route: Route
   laps: number
   rivals: Standing[]
@@ -32,7 +33,7 @@ interface Props {
   rivalW: number | null
 }
 
-export function Hud({ ride, view, route, laps, rivals, rivalW }: Props) {
+export function Hud({ ride, view, mock, route, laps, rivals, rivalW }: Props) {
   const progress = (ride.distanceM / (route.lengthM * laps)) * 100
   const sky = route.kind === 'sky'
   const lap = Math.min(laps, Math.floor(ride.distanceM / route.lengthM) + 1)
@@ -42,7 +43,7 @@ export function Hud({ ride, view, route, laps, rivals, rivalW }: Props) {
     <section className="hud" aria-label="走行情報">
       <div className="metrics">
         <div className="power">
-          <Metric id="power" className="big" label={view.latest?.mode === 'mock' ? '模擬パワー' : '実測パワー'} value={whole(view.powerW)} unit="W" />
+          <Metric id="power" className="big" label={mock ? '模擬パワー' : '実測パワー'} value={whole(view.powerW)} unit="W" />
           {rivalW !== null && (
             <div className="effort" data-strong={power >= rivalW} aria-hidden>
               {Array.from({ length: CELLS }, (_, i) => (

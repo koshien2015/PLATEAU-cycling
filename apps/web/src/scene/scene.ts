@@ -14,7 +14,7 @@ import {
   type Primitive,
 } from 'cesium'
 import { headingAt, offsetM, positionAt, type Route } from '../route/route'
-import { EYE_ABOVE_ROAD_M, approach, approachAngle } from './camera'
+import { EYE_ABOVE_ROAD_M, approach, approachAngle, shotFrom, type Viewpoint } from './camera'
 import { createFacade, paintBuildings } from './facade'
 import { createRoad } from './roadPrimitive'
 import { createScenery } from './sceneryPrimitive'
@@ -31,8 +31,7 @@ import {
 } from './sources'
 
 export type Quality = 'low' | 'medium' | 'high'
-/** eye は自分の目の高さ、chase は後ろから自分も見える */
-export type Viewpoint = 'eye' | 'chase'
+export type { Viewpoint }
 export type SceneStatus =
   | { kind: 'loading' }
   | { kind: 'ready' }
@@ -74,8 +73,7 @@ const QUALITY: Record<Quality, { resolution: number; msaa: number; sse: number; 
 const HEADING_TAU_S = 0.5
 const HEIGHT_TAU_S = 0.3
 const PITCH = CesiumMath.toRadians(-2)
-/** 後ろからの視点。自分の選手が、画面の下の計器に隠れない高さに映るようにする */
-export const CHASE = { back: 9, up: 2.4, ahead: 6, targetUp: 0.35, tauS: 0.25 }
+const SHOT_TAU_S = 0.25
 /** これ以上離れた移動は、追従させずに直接移す */
 const JUMP_M = 50
 const ROUTE_MARGIN_DEG = 0.03
@@ -239,17 +237,14 @@ export function createRideScene(
     if (destroyed) return
     const follows = Math.abs(s - lastS) < JUMP_M && viewpoint === lastViewpoint
     lastViewpoint = viewpoint
-    if (viewpoint === 'chase') {
-      const p = positionAt(route, s - CHASE.back)
-      const target = positionAt(route, s + CHASE.ahead)
-      const side = headingAt(route, s - CHASE.back)
-      const at = moveM(p, Math.cos(side) * x * 0.7, -Math.sin(side) * x * 0.7)
-      const [east, north] = offsetM(at, target)
-      const goal = { heading: Math.atan2(east, north), height: p.h + CHASE.up }
-      const goalPitch = Math.atan2(target.h + CHASE.targetUp - goal.height, Math.hypot(east, north))
-      heading = follows ? approachAngle(heading, goal.heading, dtS, CHASE.tauS) : goal.heading
-      height = follows ? approach(height, goal.height, dtS, CHASE.tauS) : goal.height
-      pitch = follows ? approach(pitch, goalPitch, dtS, CHASE.tauS) : goalPitch
+    if (viewpoint !== 'eye') {
+      const { at, look } = shotFrom(route, viewpoint, s, x)
+      const [east, north] = offsetM(at, look)
+      const goalHeading = Math.atan2(east, north)
+      const goalPitch = Math.atan2(look.h - at.h, Math.hypot(east, north))
+      heading = follows ? approachAngle(heading, goalHeading, dtS, SHOT_TAU_S) : goalHeading
+      height = follows ? approach(height, at.h, dtS, SHOT_TAU_S) : at.h
+      pitch = follows ? approach(pitch, goalPitch, dtS, SHOT_TAU_S) : goalPitch
       lastS = s
       camera.setView({ destination: Cartesian3.fromDegrees(at.lon, at.lat, height), orientation: { heading, pitch, roll: 0 } })
       return

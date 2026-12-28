@@ -49,3 +49,9 @@ export async function deleteRide(id: string): Promise<boolean> {
     return false
   }
 }
+
+export async function getRide(id: string): Promise<SavedRideDetail> {
+  const res = await fetch(`/api/rides/${id}`, { signal: AbortSignal.timeout(TIMEOUT_MS) })
+  if (!res.ok) throw new Error(`走行記録を取得できません (${res.status})`)
+  return res.json()
+}

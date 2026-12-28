@@ -3,6 +3,7 @@ import { ME } from '../ride/race'
 import { availableRoutes } from '../route/catalog'
 import { createRideScene, type Quality, type RideScene, type SceneStatus, type Viewpoint } from '../scene/scene'
 import { createTelemetryClient, openSession, type TelemetryClient, type TelemetryView } from '../telemetry/client'
+import type { SavedRideDetail } from '../history/api'
 import { ConnectCode } from './ConnectCode'
 import type { SaveState } from '../history/recorder'
 import { climbsOf, createAnnouncer, stretchAt, type Announcement } from './events'
@@ -15,8 +16,10 @@ import { History } from './History'
 import { Hud } from './Hud'
 import { MockPanel } from './MockPanel'
 import { Banner, Confetti, Countdown, RaceBoard, RaceResults, type BannerProps } from './Race'
+import { ReplayView } from './Replay'
 import { StartScreen } from './StartScreen'
 import { StretchCard } from './Stretch'
+import { useReplay } from './useReplay'
 import { useRideLoop, type PauseReason } from './useRideLoop'
 import { useWakeLock } from './useWakeLock'
 
@@ -93,8 +96,11 @@ export function App() {
   const [viewpoint, setViewpoint] = useState<Viewpoint>(loadViewpoint)
   const [countdown, setCountdown] = useState<number | null>(null)
   const [history, setHistory] = useState(false)
+  const [replay, setReplay] = useState<SavedRideDetail | null>(null)
+  const [replayView, setReplayView] = useState<Viewpoint>('chase')
+  const [gauges, setGauges] = useState(true)
 
-  const { ride, view, pauseReason, averageW, race, saving, act } = useRideLoop(scene, client, route
+  const { ride, view, pauseReason, averageW, race, saving, act } = useRideLoop(replay ? null : scene, client, route
     ? {
         route,
         laps: sky ? laps : 1,
@@ -103,7 +109,8 @@ export function App() {
         viewpoint: sky ? viewpoint : 'eye',
       }
     : null)
-  useWakeLock(ride.phase === 'riding')
+  const replaying = useReplay(scene, route ?? null, replay, replayView, mapStatus.kind === 'ready')
+  useWakeLock(ride.phase === 'riding' || replaying?.playing === true)
 
   useEffect(() => {
     let closed = false
@@ -212,7 +219,7 @@ export function App() {
 
   const problem = connectionProblem(view)
   const canRide = mapStatus.kind === 'ready' && view.link === 'open' && !graphicsLost
-  const mock = view.latest?.mode === 'mock'
+  const mock = !replay && view.latest?.mode === 'mock'
   const riding = ride.phase === 'riding' || ride.phase === 'paused'
   const stretch = riding && sky ? stretchAt({ lapM: route.lengthM, laps, climbs }, ride.distanceM) : null
   const done = ride.phase === 'finished' || ride.phase === 'ended'
@@ -223,7 +230,7 @@ export function App() {
 
       <div className="top">
         {mock && <strong className="mock-label" data-testid="mock-label">MOCK（実機ではありません）</strong>}
-        {problem && <span className="status" role="status" data-testid="link-status">{problem}</span>}
+        {problem && !replay && <span className="status" role="status" data-testid="link-status">{problem}</span>}
         {mapStatus.kind !== 'ready' && (
           <span className="status" role="status" data-testid="map-status">
             {mapStatus.kind === 'loading' ? '地図を読み込んでいます…' : mapStatus.message}
@@ -239,11 +246,11 @@ export function App() {
 
       <div className="side">
         {mock && <MockPanel />}
-        {ride.phase === 'idle' && countdown === null && view.link === 'open' && (
+        {ride.phase === 'idle' && countdown === null && !replay && view.link === 'open' && (
           <button type="button" data-testid="open-history" onClick={() => setHistory(true)}>走行記録</button>
         )}
-        {!riding && qualitySelect}
-        {sky && (
+        {!riding && (!replay || gauges) && qualitySelect}
+        {sky && !replay && (
           <button
             type="button"
             data-testid="viewpoint"
@@ -274,7 +281,7 @@ export function App() {
       {countdown !== null && <Countdown left={countdown} total={COUNTDOWN_S} onCancel={() => setCountdown(null)} />}
       {riding && banner && <Banner key={banner.key} {...banner.what} />}
 
-      {ride.phase === 'idle' && countdown === null && view.link !== 'unauthorized' && !graphicsLost && (
+      {ride.phase === 'idle' && countdown === null && !replay && view.link !== 'unauthorized' && !graphicsLost && (
         <StartScreen
           routes={routes}
           route={route}
@@ -302,8 +309,23 @@ export function App() {
 
       {history && ride.phase === 'idle' && view.link !== 'unauthorized' && (
         <div className="pause-screen">
-          <History names={new Map(routes.map((r) => [r.id, r.name]))} onClose={() => setHistory(false)} />
+          <History
+            routes={routes}
+            onReplay={(saved) => {
+              setHistory(false)
+              setRouteId(saved.routeId)
+              setReplay(saved)
+            }}
+            onClose={() => setHistory(false)}
+          />
         </div>
+      )}
+      {replay && replaying && (
+        <ReplayView
+          saved={replay} route={route} climbs={climbs} control={replaying}
+          viewpoint={replayView} onViewpoint={setReplayView} gauges={gauges} onGauges={setGauges}
+          onClose={() => { setReplay(null); setHistory(true) }}
+        />
       )}
 
       {done && race?.results && race.results.find((r) => r.id === ME.id)!.rank <= 3 && <Confetti />}
@@ -338,8 +360,14 @@ export function App() {
       {stretch && <StretchCard key={`${stretch.kind}${stretch.from}`} route={route} stretch={stretch} />}
       {riding && race && <RaceBoard list={race.standings} draft={race.draft} />}
 
-      <div className="bottom" data-riding={riding}>
-        {riding && <Hud ride={ride} view={view} route={route} laps={sky ? laps : 1} rivals={race?.standings ?? []} rivalW={race ? rivalW : null} />}
+      <div className="bottom" data-riding={riding || (replaying !== null && gauges)}>
+        {riding && <Hud ride={ride} view={view} mock={mock} route={route} laps={sky ? laps : 1} rivals={race?.standings ?? []} rivalW={race ? rivalW : null} />}
+        {replay && replaying && gauges && (
+          <Hud
+            ride={replaying.moment.ride} view={replaying.moment} mock={replay.mode === 'mock'} route={route} laps={replay.laps}
+            rivals={replaying.moment.standings} rivalW={replay.rivalW}
+          />
+        )}
         <div ref={credit} className="credit" />
       </div>
     </>

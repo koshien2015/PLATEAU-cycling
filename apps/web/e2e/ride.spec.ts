@@ -366,4 +366,49 @@ test.describe('走行記録', () => {
     expect(samples.length).toBeGreaterThan(20)
     expect(Math.max(...gaps)).toBeLessThan(1.6)
   })
+
+  test('走行を見返せて、止める・位置を動かす・視点を変えることができる', async ({ page, gateway }) => {
+    await page.goto(gateway.url)
+    await expect(id(page, 'start')).toBeEnabled()
+    // 走る時間を省くため、記録を直接入れる
+    const rivals = [1, 2].map((n) => ({ id: `cpu${n}`, name: `CPU 相手${n}`, color: '#d8432b' }))
+    const samples = Array.from({ length: 101 }, (_, i) => ({
+      elapsedS: i, timeS: i, distanceM: i * 6, speedKph: 21.6, powerW: 80 + (i >= 50 ? 40 : 0), heartRateBpm: 120, cadenceRpm: 75, x: 0,
+      others: [[i * 6 + 20, 1], [i * 5, -1]],
+    }))
+    const saved = await page.request.put(`${gateway.origin}/api/rides/${'a'.repeat(32)}`, {
+      headers: { Origin: gateway.origin },
+      data: {
+        startedAtMs: Date.now(), routeId: 'sample', routeVersion: 1, lengthM: 1192, laps: 1, speedModel: 3, rivalW: 80, rivals,
+        first: 0, samples, end: { status: 'ended', timeS: 100, distanceM: 600, averageW: 100, results: null },
+      },
+    })
+    expect(saved.status()).toBe(204)
+
+    await id(page, 'open-history').click()
+    await page.getByRole('button', { name: '見る' }).click()
+    await expect(id(page, 'replay')).toContainText('模擬センサー')
+    await expect(id(page, 'rank')).toHaveText('2')
+    await moved(page, 0)
+    await id(page, 'replay-play').click()
+    const stopped = await num(page, 'distance')
+    await page.waitForTimeout(1000)
+    expect(await num(page, 'distance')).toBe(stopped)
+
+    await id(page, 'replay-seek').fill('60')
+    await expect(id(page, 'distance')).toContainText('0.36')
+    await expect(id(page, 'power')).toContainText('120')
+    // 前の人は 20m 先を時速 21.6km で走っている
+    await expect(id(page, 'gap-cpu1')).toHaveText('3.3')
+    for (const view of ['front', 'side', 'high', 'eye']) await id(page, 'replay-view').selectOption(view)
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    for (const el of await page.locator('button:visible, select:visible, input:visible').all()) {
+      const box = (await el.boundingBox())!
+      expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44)
+    }
+    await id(page, 'replay-close').click()
+    await expect(id(page, 'history')).toBeVisible()
+    await page.getByRole('button', { name: '閉じる' }).click()
+    await expect(id(page, 'start')).toBeEnabled()
+  })
 })
