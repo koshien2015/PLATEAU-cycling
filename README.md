@@ -1,0 +1,153 @@
+# まちなかサイクリング（PoC）
+
+実在の街並みの中を、自分のペースで走る屋内サイクリングアプリです。Windows の PC で動かし、iPad の Safari で表示します。
+
+いまは**模擬センサー（MOCK）で走れる段階**です。バイク（NEXGIM MG03）の実測値で走る機能は、実機の通信仕様を確認してから追加します。
+
+- 仕様: [plateau-cycling-poc-spec.md](plateau-cycling-poc-spec.md)
+- 調査と実機確認の結果: [docs/feasibility.md](docs/feasibility.md)
+
+## 準備
+
+すべて Windows の PowerShell で行います。WSL2 や Docker は使いません。
+
+1. 次のソフトを入れます。
+   - [Node.js](https://nodejs.org/) 22 LTS（22.12 以降）
+   - pnpm 10（Node.js を入れたあと `corepack enable pnpm`）
+   - [uv](https://docs.astral.sh/uv/)（Python 3.12 は uv が用意します）
+2. このフォルダで次を実行します。
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
+   ```
+
+環境変数や API キーは要りません。走行中は地図を取得するため、インターネット接続が必要です。
+
+## 走ってみる（模擬センサー）
+
+### PC で
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\start-mock.ps1
+```
+
+表示された「開く URL」をブラウザで開き、「開始」を押します。右上の「模擬センサー」で出力（W）や途絶を切り替えられます。終わるときは PowerShell で Ctrl+C を押します。
+
+### iPad で
+
+信頼できる自宅の Wi-Fi だけで使ってください。**公開 Wi-Fi での使用と、ルーターのポート転送は禁止です。** 通信は暗号化されません。
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\start-mock.ps1 -Lan
+```
+
+1. Windows Firewall の確認が出たら、「プライベート ネットワーク」だけを許可するか判断します。
+2. iPad（iPadOS 16.4 以降）を PC と同じ Wi-Fi につなぎ、横画面の Safari で表示された URL を開きます。
+3. 走行中に画面が消えないよう、iPad の「設定 → 画面表示と明るさ → 自動ロック」を長めにします。
+
+接続コードは起動のたびに変わります。途中で PC 側を起動し直したときは、新しいコードを画面に入力すると続きから走れます。
+
+## バイクと心拍計を調べる
+
+バイクや心拍計が PC からどう見えるかを調べる道具があります。値を読むだけで、機器の設定は変えません。手順は [docs/device-checklist.md](docs/device-checklist.md) にあります。
+
+```powershell
+uv run --directory services/gateway python -m gateway.sensors.ble_cli scan
+```
+
+## 困ったとき
+
+| 症状 | 対処 |
+|---|---|
+| iPad からつながらない | `powershell -ExecutionPolicy Bypass -File scripts\diagnose-lan.ps1` を実行する。原因の候補と、必要な場合の管理者用コマンドが表示される（自動では実行しない） |
+| 「プライベート」のネットワークがないと出る | 自宅の Wi-Fi なら、Windows の設定でそのネットワークを「プライベート」にする |
+| ポートが使われている | `start-mock.ps1 -Port 8010` のように変える |
+| 地図が読み込めない | インターネット接続を確認し、「地図を再読み込み」を押す。配信元が止まっている場合もある |
+| 動きが重い、描画が中断する | 右上の「画質」を下げる |
+| BLE の機器が見つからない | Windows の Bluetooth をオンにし、純正アプリを終了する |
+
+## コースを追加する
+
+走る場所が分かるデータは Git に入れず、`data/routes/local/` に置きます。このフォルダにコースがないときは、架空のサンプルコースになります。
+
+1. [OpenStreetMap](https://www.openstreetmap.org/) で、走りたい道路の way の ID を順に調べます。
+2. `data/routes/local/<コースの id>.config.json` を作ります。
+
+   ```json
+   {
+     "id": "course-02",
+     "version": 1,
+     "name": "コースの表示名",
+     "wayIds": [111, 222],
+     "bridgeWayIds": [],
+     "start": [139.0, 35.0],
+     "end": [139.0, 35.0],
+     "buildingTilesets": ["<市区町村コード>-bldg-lod2-texture-2025"]
+   }
+   ```
+
+   `start` と `end` は `[経度, 緯度]` です。橋は `bridgeWayIds` にも書きます。建物データの名前は [PLATEAU 配信サービス](https://docs.plateauview.mlit.go.jp/datasets/3d-tiles/) で調べます。
+
+3. コースを作って、画面をビルドし直します。
+
+   ```powershell
+   node scripts/build-route.mjs data/routes/local/course-02.config.json
+   node scripts/sample-heights.mjs data/routes/local/course-02.path.json
+   pnpm --filter web test
+   pnpm --filter web build
+   ```
+
+道路データを取り直すときは `<id>.osm.json` を消してから実行します。道筋を変えたら `version` を上げてください。
+
+高架やトンネルのある道は、道路と地形の高さが合わないため向きません。このコースは道案内には使えません。
+
+## 開発
+
+```powershell
+uv run --directory services/gateway pytest -q      # gateway のテスト
+pnpm --filter web test                             # 画面側の計算のテスト
+node --test "scripts/*.test.mjs"                   # コース作成のテスト
+pnpm --filter web typecheck                        # 型検査
+pnpm --filter web build; pnpm --filter web e2e     # 通しのテスト（約 3 分）
+```
+
+通しのテストを初めて動かすときは、先に `pnpm --filter web exec playwright install chromium` を実行します。
+
+画面を直しながら確認するときは、2 つの PowerShell で動かします。
+
+```powershell
+uv run --directory services/gateway python -m gateway.server --source mock --dev-origin http://localhost:5173
+pnpm --filter web dev    # http://localhost:5173/?code=<接続コード> を開く
+```
+
+| 場所 | 内容 |
+|---|---|
+| `services/gateway/` | センサー、値の集約、WebSocket、画面の配信（Python） |
+| `apps/web/src/ride/` | 速度と距離の計算 |
+| `apps/web/src/scene/` | 街の描画。取得元の URL は `sources.ts`、画質の設定は `scene.ts` |
+| `packages/contracts/` | gateway と画面の間でやり取りする値の形式 |
+
+## 速度の決め方
+
+80W でおよそ 16km/h になる、ゲーム用の「バーチャル速度」です。実際の速度の再現ではありません。坂でも速度とバイクの負荷は変わりません。負荷はバイク本体で調整します。
+
+## 既知の制約と未確認の項目
+
+- MG03、HeartCast、iPad の実機では**まだ確認していません**。
+- バイクの実測値での走行、走行履歴、過去の自分とのレース、空中回廊はまだありません。
+- テクスチャのある建物は一部で、地面は航空写真のため近くで見ると粗く見えます。
+- ページを再読み込みすると、走行は最初からになります。
+- HTTP で接続するため、画面のスリープ防止は iPad では使えない見込みです。
+- iPad の Safari に固有の不具合は、自動テストでは見つけられません。
+
+## データの出典とライセンス
+
+| データ | 提供元 | 条件 |
+|---|---|---|
+| 建物 3D Tiles、航空写真 | [国土交通省 Project PLATEAU](https://www.mlit.go.jp/plateau/) | [サイトポリシー](https://www.mlit.go.jp/plateau/site-policy/) に従う。航空写真は CC BY 4.0 等に準拠。建物データ個別の条件は未確認 |
+| 地形 | PLATEAU、[国土地理院](https://www.gsi.go.jp/) | 測量法に基づく国土地理院長承認（使用）R3JHs 778 |
+| 道路の中心線 | [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright) | ODbL |
+
+PLATEAU の配信は試験運用で、提供期間は保証されていません。
+
+主なライブラリ（版は `pnpm-lock.yaml` と `services/gateway/uv.lock` に固定）：CesiumJS 1.148（Apache-2.0）、React 19（MIT）、Vite 8（MIT）、Bleak（MIT）、FastAPI（MIT）、Uvicorn（BSD-3-Clause）。
