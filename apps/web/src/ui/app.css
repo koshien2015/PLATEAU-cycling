@@ -114,7 +114,7 @@ button[aria-pressed='true']:focus-visible, button.primary:focus-visible { outlin
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  max-width: 58vw;
+  max-width: 40vw;
 }
 .mock-label, .status { padding: 5px 14px; background: var(--panel); clip-path: var(--cut); font-size: 14px; }
 .mock-label { background: #f7d774; color: #241c00; }
@@ -129,7 +129,7 @@ button[aria-pressed='true']:focus-visible, button.primary:focus-visible { outlin
   justify-content: flex-end;
   align-items: flex-start;
   gap: 8px;
-  max-width: 40vw;
+  max-width: 56vw;
 }
 .quality { display: flex; align-items: center; gap: 8px; padding-left: 14px; background: var(--panel); clip-path: var(--cut); }
 .mock { padding: 0 16px; }
@@ -293,6 +293,20 @@ button[aria-pressed='true']:focus-visible, button.primary:focus-visible { outlin
 .results td { padding: 5px 8px; white-space: nowrap; }
 .results td:first-child, .results td:nth-child(n + 3) { font-family: var(--display); font-weight: 700; }
 .results td:nth-child(n + 3) { text-align: right; }
+
+.history { width: min(860px, calc(100vw - 48px)); }
+.history header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.history ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.history li { display: grid; grid-template-columns: 190px 118px 1fr auto; align-items: center; gap: 14px; padding: 8px 8px 8px 14px; background: rgb(255 255 255 / 7%); clip-path: var(--cut); }
+.history li b, .history li span { display: block; line-height: 1.45; }
+.history li span { color: var(--dim); font-size: 13px; }
+.history em { margin-left: 8px; padding: 0 6px; background: #f7d774; color: #241c00; font-size: 11px; font-style: normal; font-weight: 700; }
+.history li > button { min-width: 108px; }
+.history strong { font-size: 15px; }
+.history dl { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 0; }
+.history dt { color: var(--dim); font-size: 11px; line-height: 1.4; }
+.history dd { margin: 0; font: 700 16px/1.3 var(--display); white-space: nowrap; }
+button.danger { background: var(--final); color: #1c0503; }
 
 .confetti { position: fixed; inset: 0; z-index: 3; overflow: hidden; pointer-events: none; }
 .confetti i { position: absolute; top: -24px; width: 11px; height: 18px; animation: fall 3s linear 3 both; }

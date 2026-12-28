@@ -1,4 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test as base, expect, type Page } from '@playwright/test'
 
@@ -9,6 +11,8 @@ const python = join(gatewayDir, process.platform === 'win32' ? '.venv/Scripts/py
 export class Gateway {
   code = ''
   private process: ChildProcess | null = null
+  /** 本物の走行記録に混ざらないよう、テストごとの一時フォルダーに保存する */
+  private readonly dir = mkdtempSync(join(tmpdir(), 'plateau-cycling-e2e-'))
   constructor(readonly port: number) {}
 
   get origin() {
@@ -19,7 +23,7 @@ export class Gateway {
   }
 
   async start() {
-    const child = spawn(python, ['-m', 'gateway.server', '--source', 'mock', '--port', String(this.port)], {
+    const child = spawn(python, ['-m', 'gateway.server', '--source', 'mock', '--port', String(this.port), '--db', join(this.dir, 'rides.db')], {
       cwd: gatewayDir,
       env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
     })
@@ -45,6 +49,10 @@ export class Gateway {
     const exited = new Promise((ok) => child.once('exit', ok))
     child.kill()
     await exited
+  }
+
+  cleanUp() {
+    rmSync(this.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
   }
 
   /** 画面と同じセッションで mock の値を切り替える */
@@ -97,6 +105,7 @@ export const test = base.extend<{ gateway: Gateway; map: MapStub }>({
     await gateway.start()
     await use(gateway)
     await gateway.stop()
+    gateway.cleanUp()
   },
   map: [
     async ({ page }, use) => {

@@ -14,6 +14,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from ..protocol.telemetry import Aggregator
 from ..sensors.base import SensorSource
 from ..sensors.mock import MockScenario, MockSource
+from ..storage.rides import RideId, RidePart, RideStore
 from .security import COOKIE, SESSION_S, Sessions, TooManyAttempts
 
 TELEMETRY_INTERVAL_S = 0.25
@@ -27,7 +28,7 @@ class SessionRequest(BaseModel):
 
 
 def create_app(
-    source: SensorSource, *, code: str, origins: set[str], static_dir: Path | None
+    source: SensorSource, *, code: str, origins: set[str], static_dir: Path | None, store: RideStore | None = None
 ) -> FastAPI:
     aggregator = Aggregator(source)
     sessions = Sessions(code)
@@ -80,6 +81,32 @@ def create_app(
     async def put_mock(scenario: MockScenario, mock: MockSource = Depends(mock_source)) -> MockScenario:
         mock.scenario = scenario
         return scenario
+
+    def rides_store() -> RideStore:
+        if store is None:
+            raise HTTPException(404)
+        return store
+
+    # 読み書きはファイルを待つので、async にせず別スレッドで動かす
+    @app.put("/api/rides/{ride_id}", status_code=204, dependencies=[Depends(check_origin), Depends(check_session)])
+    def save_ride(ride_id: RideId, part: RidePart, rides: RideStore = Depends(rides_store)) -> None:
+        rides.save(ride_id, source.mode, part)
+
+    @app.get("/api/rides", dependencies=[Depends(check_session)])
+    def list_rides(rides: RideStore = Depends(rides_store)) -> list[dict]:
+        return rides.rides()
+
+    @app.get("/api/rides/{ride_id}", dependencies=[Depends(check_session)])
+    def get_ride(ride_id: RideId, rides: RideStore = Depends(rides_store)) -> dict:
+        ride = rides.ride(ride_id)
+        if ride is None:
+            raise HTTPException(404)
+        return ride
+
+    @app.delete("/api/rides/{ride_id}", status_code=204, dependencies=[Depends(check_origin), Depends(check_session)])
+    def delete_ride(ride_id: RideId, rides: RideStore = Depends(rides_store)) -> None:
+        if not rides.delete(ride_id):
+            raise HTTPException(404)
 
     @app.websocket("/ws/telemetry")
     async def telemetry(ws: WebSocket) -> None:

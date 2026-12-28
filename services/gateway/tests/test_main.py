@@ -1,4 +1,6 @@
 import re
+import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -45,3 +47,11 @@ def test_code_is_random_and_unambiguous():
     codes = {new_code() for _ in range(50)}
     assert len(codes) == 50
     assert all(re.fullmatch(r"[A-HJKMNP-Z2-9]{8}", c) for c in codes)
+
+
+def test_rides_are_kept_at_the_repository_root_and_out_of_git(tmp_path):
+    root = Path(__file__).parents[3]
+    assert config().db == root / "rides.db"
+    ignored = subprocess.run(["git", "check-ignore", "rides.db", "rides.db-journal"], cwd=root, capture_output=True, text=True)
+    assert ignored.stdout.split() == ["rides.db", "rides.db-journal"]
+    assert config("--db", str(tmp_path / "other.db")).db == tmp_path / "other.db"

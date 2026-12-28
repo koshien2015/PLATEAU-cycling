@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ME, createRace, holdRace, raceResults, standings, stepRace, type Race, type RaceResult, type Standing } from '../ride/race'
-import { initialRide, reduceRide, stepRide, type RideAction, type RideState } from '../ride/ride'
+import { sendPart } from '../history/api'
+import { createRecorder, type Recorder, type RideSample, type SaveState } from '../history/recorder'
+import { MAX_GAP_S, SPEED_MODEL_VERSION, initialRide, reduceRide, stepRide, type RideAction, type RideState } from '../ride/ride'
 import { gradeAt, type Route } from '../route/route'
 import { CHASE, type RideScene, type Viewpoint } from '../scene/scene'
 import type { RiderView } from '../scene/riderPrimitive'
@@ -17,6 +19,8 @@ export interface RideSnapshot {
   /** 走り出してからの平均。途絶中は含めない */
   averageW: number
   race: RaceSnapshot | null
+  /** 走行記録の保存。まだ走っていなければ null */
+  saving: SaveState | null
 }
 
 export interface RaceSnapshot {
@@ -71,8 +75,9 @@ export function useRideLoop(scene: RideScene | null, client: TelemetryClient | n
   const race = useRef<Race | null>(null)
   const results = useRef<RaceResult[] | null>(null)
   const joules = useRef(0)
+  const recorder = useRef<Recorder | null>(null)
   const cranks = useRef(new Map<string, number>())
-  const [snapshot, setSnapshot] = useState<RideSnapshot>({ ride: initialRide, view: noView, pauseReason: null, averageW: 0, race: null })
+  const [snapshot, setSnapshot] = useState<RideSnapshot>({ ride: initialRide, view: noView, pauseReason: null, averageW: 0, race: null, saving: null })
 
   const publish = useCallback(() => {
     setSnapshot({
@@ -81,8 +86,27 @@ export function useRideLoop(scene: RideScene | null, client: TelemetryClient | n
       pauseReason: pauseReason.current,
       averageW: averageOf(ride.current, joules.current),
       race: race.current && { standings: standings(race.current, ride.current), draft: race.current.draft, results: results.current },
+      saving: recorder.current?.state() ?? null,
     })
   }, [client])
+
+  const sampleNow = useCallback((): Omit<RideSample, 'elapsedS'> => {
+    const { rideTimeS, distanceM, speedKph } = ride.current
+    const { powerW = null, heartRateBpm = null, cadenceRpm = null } = client?.view() ?? {}
+    return {
+      timeS: rideTimeS, distanceM, speedKph, powerW, heartRateBpm, cadenceRpm,
+      x: race.current?.x ?? 0,
+      others: (race.current?.cpus ?? []).map((c) => [c.ride.distanceM, c.x]),
+    }
+  }, [client])
+  const finishRecord = useCallback((status: 'finished' | 'ended') => {
+    const { rideTimeS, distanceM } = ride.current
+    const list = results.current?.map(({ id, timeS, averageW }) => ({ id, timeS, averageW })) ?? null
+    recorder.current?.finish({
+      status, timeS: rideTimeS, distanceM, averageW: averageOf(ride.current, joules.current),
+      results: list?.every((r) => Number.isFinite(r.timeS)) ? list : null,
+    }, sampleNow)
+  }, [sampleNow])
 
   /** 走り始める前の状態に戻し、相手を並べ直す */
   const line = useCallback(() => {
@@ -98,13 +122,25 @@ export function useRideLoop(scene: RideScene | null, client: TelemetryClient | n
     (action: RideAction, reason: PauseReason = 'user') => {
       const next = reduceRide(ride.current, action)
       if (next === ride.current) return
+      if (action === 'start' && route) {
+        recorder.current = createRecorder({
+          startedAtMs: Date.now(), routeId: route.id, routeVersion: route.version, lengthM: route.lengthM * laps, laps,
+          speedModel: SPEED_MODEL_VERSION, rivalW: race.current && rivalW,
+          rivals: (race.current?.cpus ?? []).map(({ id, name, color }) => ({ id, name, color })),
+        }, sendPart)
+      }
       ride.current = next
       pauseReason.current = next.phase === 'paused' ? reason : null
       if (next.phase === 'paused' && race.current) holdRace(race.current)
-      if (next.phase === 'idle') line()
+      if (next.phase === 'paused') recorder.current?.flush()
+      if (next.phase === 'ended') finishRecord('ended')
+      if (next.phase === 'idle') {
+        recorder.current = null
+        line()
+      }
       publish()
     },
-    [publish, line],
+    [publish, line, finishRecord, route, laps, rivalW],
   )
 
   useEffect(() => {
@@ -137,6 +173,8 @@ export function useRideLoop(scene: RideScene | null, client: TelemetryClient | n
         }
       }
       const dt = Math.min(Math.max(dtS, 0), 0.25)
+      if (before === 'riding' && dtS <= MAX_GAP_S) recorder.current?.tick(dt, sampleNow)
+      if (before === 'riding' && ride.current.phase === 'finished') finishRecord('finished')
       if (scene && route) {
         const x = race.current?.x ?? 0
         scene.setProgress(ride.current.distanceM, dt, x, viewpoint)
@@ -153,7 +191,7 @@ export function useRideLoop(scene: RideScene | null, client: TelemetryClient | n
       handle = requestAnimationFrame(frame)
     })
     return () => cancelAnimationFrame(handle)
-  }, [scene, client, route, laps, riderKg, viewpoint, act, publish])
+  }, [scene, client, route, laps, riderKg, viewpoint, act, publish, sampleNow, finishRecord])
 
   useEffect(() => {
     const onVisibility = () => {

@@ -4,12 +4,14 @@ import { availableRoutes } from '../route/catalog'
 import { createRideScene, type Quality, type RideScene, type SceneStatus, type Viewpoint } from '../scene/scene'
 import { createTelemetryClient, openSession, type TelemetryClient, type TelemetryView } from '../telemetry/client'
 import { ConnectCode } from './ConnectCode'
+import type { SaveState } from '../history/recorder'
 import { climbsOf, createAnnouncer, stretchAt, type Announcement } from './events'
 import {
   QualitySelect, RIVAL, WEIGHT, loadQuality, loadRival, loadViewpoint, loadWeight, parseRival, parseWeight,
   saveQuality, saveRival, saveViewpoint, saveWeight,
 } from './Controls'
 import { formatKm, formatTime } from './format'
+import { History } from './History'
 import { Hud } from './Hud'
 import { MockPanel } from './MockPanel'
 import { Banner, Confetti, Countdown, RaceBoard, RaceResults, type BannerProps } from './Race'
@@ -23,6 +25,13 @@ const PAUSE_TEXT: Record<PauseReason, string> = {
   hidden: '画面を離れたため一時停止しました',
   graphics: '描画が中断したため一時停止しました',
   auth: 'PC との接続が必要です',
+}
+
+const SAVING_TEXT: Record<SaveState, string> = {
+  saving: '走行記録を保存しています…',
+  saved: '走行記録を PC に保存しました',
+  failing: '走行記録をまだ保存できていません。このページを開いたままにすると、PC につながりしだい保存します。',
+  skipped: '10 秒より短いため、記録は残しません',
 }
 
 /** 開始を押してから走り出すまで。こぎ始める時間をとる */
@@ -83,8 +92,9 @@ export function App() {
   const rivalW = parseRival(rival)
   const [viewpoint, setViewpoint] = useState<Viewpoint>(loadViewpoint)
   const [countdown, setCountdown] = useState<number | null>(null)
+  const [history, setHistory] = useState(false)
 
-  const { ride, view, pauseReason, averageW, race, act } = useRideLoop(scene, client, route
+  const { ride, view, pauseReason, averageW, race, saving, act } = useRideLoop(scene, client, route
     ? {
         route,
         laps: sky ? laps : 1,
@@ -229,6 +239,9 @@ export function App() {
 
       <div className="side">
         {mock && <MockPanel />}
+        {ride.phase === 'idle' && countdown === null && view.link === 'open' && (
+          <button type="button" data-testid="open-history" onClick={() => setHistory(true)}>走行記録</button>
+        )}
         {!riding && qualitySelect}
         {sky && (
           <button
@@ -287,6 +300,12 @@ export function App() {
         />
       )}
 
+      {history && ride.phase === 'idle' && view.link !== 'unauthorized' && (
+        <div className="pause-screen">
+          <History names={new Map(routes.map((r) => [r.id, r.name]))} onClose={() => setHistory(false)} />
+        </div>
+      )}
+
       {done && race?.results && race.results.find((r) => r.id === ME.id)!.rank <= 3 && <Confetti />}
       {done && (
         <div className="panel dialog result" data-testid="result">
@@ -297,6 +316,7 @@ export function App() {
             <li><b>{formatTime(ride.rideTimeS)}</b></li>
             <li>平均 <b>{Math.round(averageW)}</b> W</li>
           </ul>
+          {saving && <p className={saving === 'failing' ? 'error' : 'note'} role="status" data-testid="saving">{SAVING_TEXT[saving]}</p>}
           <div className="choices">
             <button type="button" onClick={toStart}>最初に戻る</button>
             <button type="button" className="primary" disabled={!canRide} onClick={() => { toStart(); begin() }}>もう一度走る</button>
