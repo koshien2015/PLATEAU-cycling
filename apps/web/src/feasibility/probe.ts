@@ -21,6 +21,7 @@ function variants({ widget, tilesets, facade, road }: SceneParts): { list: [stri
     fragmentShaderText: 'void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) { material.diffuse = vec3(0.6); }',
   })
   const normal = widget.resolutionScale
+  const { msaaSamples } = scene
   const loaded = normal * LOAD
   const reset = () => {
     for (const t of tilesets) {
@@ -31,7 +32,7 @@ function variants({ widget, tilesets, facade, road }: SceneParts): { list: [stri
     scene.globe.show = true
     if (scene.globe.clippingPolygons) scene.globe.clippingPolygons.enabled = true
     if (scene.skyAtmosphere) scene.skyAtmosphere.show = true
-    scene.msaaSamples = 4
+    scene.msaaSamples = msaaSamples
     scene.logarithmicDepthBuffer = true
     widget.resolutionScale = loaded
   }

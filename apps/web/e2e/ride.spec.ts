@@ -78,6 +78,28 @@ test('地図の取得に失敗したら開始できず、再試行で回復す�
   await expect(id(page, 'start')).toBeEnabled()
 })
 
+test('始点の建物が表示されるまでは開始できない', async ({ page, gateway }) => {
+  let release = () => {}
+  const held = new Promise<void>((ok) => (release = ok))
+  await page.route('**/sample-buildings/buildings.b3dm', async (route) => {
+    await held
+    await route.continue()
+  })
+  await page.goto(gateway.url)
+  await expect(id(page, 'link-status')).toHaveCount(0)
+  await page.waitForTimeout(3000)
+  await expect(id(page, 'map-status')).toContainText('地図を読み込んでいます')
+  await expect(id(page, 'start')).toBeDisabled()
+  release()
+  await expect(id(page, 'start')).toBeEnabled()
+})
+
+test('建物の一部が取得できなくても、待ち続けずに開始できる', async ({ page, gateway }) => {
+  await page.route('**/sample-buildings/buildings.b3dm', (route) => route.abort())
+  await page.goto(gateway.url)
+  await expect(id(page, 'start')).toBeEnabled()
+})
+
 test('gateway を再起動しても、新しいコードを入れれば続きから走れる', async ({ page, gateway }) => {
   await startRide(page, gateway)
   await moved(page, 0)

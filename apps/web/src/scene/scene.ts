@@ -55,12 +55,12 @@ export interface RideScene {
 const MB = 1024 * 1024
 /**
  * sse は建物、ground は地形の粗さ。distant は遠くの建物をどれだけ粗くするか。
- * 描画命令の数が FPS を決めているので（docs/feasibility.md）、近景の見た目が変わらない範囲で大きくしてある。
+ * msaa は輪郭をなめらかにする処理の細かさ。iPad では解像度の次に重い（docs/feasibility.md）。
  */
-const QUALITY: Record<Quality, { resolution: number; sse: number; ground: number; distant: number; cache: number }> = {
-  low: { resolution: 0.6, sse: 32, ground: 8, distant: 100, cache: 128 * MB },
-  medium: { resolution: 0.8, sse: 24, ground: 6, distant: 100, cache: 256 * MB },
-  high: { resolution: 1, sse: 16, ground: 4, distant: 48, cache: 384 * MB },
+const QUALITY: Record<Quality, { resolution: number; msaa: number; sse: number; ground: number; distant: number; cache: number }> = {
+  low: { resolution: 0.6, msaa: 1, sse: 32, ground: 8, distant: 100, cache: 128 * MB },
+  medium: { resolution: 0.8, msaa: 2, sse: 24, ground: 6, distant: 100, cache: 256 * MB },
+  high: { resolution: 1, msaa: 4, sse: 16, ground: 4, distant: 48, cache: 384 * MB },
 }
 const HEADING_TAU_S = 0.5
 const HEIGHT_TAU_S = 0.3
@@ -68,6 +68,8 @@ const PITCH = CesiumMath.toRadians(-2)
 /** これ以上離れた移動は、追従させずに直接移す */
 const JUMP_M = 50
 const ROUTE_MARGIN_DEG = 0.03
+/** 始点の景色を待つ上限。過ぎたら、読み込みの途中でも走れるようにする */
+const FIRST_VIEW_LIMIT_MS = 20_000
 
 export function createRideScene(
   container: HTMLElement,
@@ -113,6 +115,7 @@ export function createRideScene(
   const applyQuality = () => {
     const q = QUALITY[current]
     widget.resolutionScale = q.resolution
+    scene.msaaSamples = q.msaa
     scene.globe.maximumScreenSpaceError = q.ground
     for (const t of tilesets) {
       t.maximumScreenSpaceError = q.sse
@@ -172,15 +175,28 @@ export function createRideScene(
     })),
   ]
 
+  /** いま見えている範囲の地形と建物が揃うまで待つ。揃う前に走り出すと、読み込みで画面がカクつく */
+  const firstView = async () => {
+    const until = performance.now() + FIRST_VIEW_LIMIT_MS
+    let settled = 0
+    const remove = scene.postRender.addEventListener(() => {
+      settled = scene.globe.tilesLoaded && tilesets.every((t) => t.tilesLoaded) ? settled + 1 : 0
+    })
+    while (!destroyed && settled < 10 && performance.now() < until) await new Promise((ok) => setTimeout(ok, 100))
+    if (!destroyed) remove()
+  }
+
   let loading = false
   const loadPending = async () => {
     if (loading || destroyed) return
     loading = true
     emit({ kind: 'loading' })
     const results = await Promise.allSettled(pending.map((p) => p.load()))
-    loading = false
     if (destroyed) return
     pending = pending.filter((_, i) => results[i]!.status === 'rejected')
+    if (pending.length === 0) await firstView()
+    loading = false
+    if (destroyed) return
     if (pending.length === 0) return emit({ kind: 'ready' })
     const names = [...new Set(pending.map((p) => p.name))].join('・')
     emit({ kind: 'failed', message: `${names}のデータを読み込めませんでした` })
