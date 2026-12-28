@@ -10,6 +10,8 @@ import {
   Math as CesiumMath,
   Rectangle,
   UrlTemplateImageryProvider,
+  type CustomShader,
+  type Primitive,
 } from 'cesium'
 import { headingAt, positionAt, type Route } from '../route/route'
 import { EYE_ABOVE_ROAD_M, approach, approachAngle } from './camera'
@@ -30,7 +32,16 @@ export type SceneStatus =
   | { kind: 'ready' }
   | { kind: 'failed'; message: string }
 
+/** 確認ページで部品を切り替えて測るためのもの。走行画面では使わない */
+export interface SceneParts {
+  widget: CesiumWidget
+  tilesets: readonly Cesium3DTileset[]
+  facade: CustomShader
+  road: Primitive | null
+}
+
 export interface RideScene {
+  parts(): SceneParts
   setProgress(s: number, dtS: number): void
   setQuality(q: Quality): void
   /** 初期化に失敗したデータだけを取り直す */
@@ -130,6 +141,7 @@ export function createRideScene(
     ),
   )
 
+  let roadPrimitive: Primitive | null = null
   const start = route.points[0]!
   const facade = createFacade(Cartesian3.fromDegrees(start.lon, start.lat, 0))
   scene.preRender.addEventListener(() => facade.update(camera))
@@ -144,7 +156,7 @@ export function createRideScene(
         if (destroyed) return
         scene.terrainProvider = terrain
         scene.globe.clippingPolygons = road.clipping
-        scene.primitives.add(road.primitive)
+        roadPrimitive = scene.primitives.add(road.primitive) as Primitive
       },
     },
     ...route.buildingTilesets.map((spec) => ({
@@ -210,6 +222,7 @@ export function createRideScene(
   void loadPending()
 
   return {
+    parts: () => ({ widget, tilesets, facade: facade.shader, road: roadPrimitive }),
     setProgress,
     setQuality(q) {
       current = q

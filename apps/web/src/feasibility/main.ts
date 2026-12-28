@@ -1,5 +1,6 @@
 // iPad の実機確認用ページ。センサーなしで一定速度で進み、描画性能を表示する。
 import { availableRoutes } from '../route/catalog'
+import { probe } from './probe'
 import { createRideScene, type Quality, type SceneStatus } from '../scene/scene'
 
 const SPEED_MPS = 16 / 3.6
@@ -33,6 +34,22 @@ move.onclick = () => {
 slider.oninput = () => (distance = Number(slider.value))
 const quality = el<HTMLSelectElement>('quality')
 quality.onchange = () => scene.setQuality(quality.value as Quality)
+
+// 1 項目 4 秒（待ち時間を含めて 6 秒）、全部で約 1 分
+const probeMs = Number(new URLSearchParams(location.search).get('probeMs') ?? 4000)
+const measure = el<HTMLButtonElement>('measure')
+const report = el('probe')
+measure.onclick = async () => {
+  if (status.kind !== 'ready') return
+  if (moving) move.click()
+  measure.disabled = true
+  report.textContent = '測定中です。画面に触らないでください\n'
+  await probe(scene.parts(), probeMs, (r) => {
+    report.textContent += `${r.name}  ${r.fps.toFixed(0)} fps  CPU ${r.cpuMs.toFixed(1)} ms\n`
+  })
+  report.textContent += '測定が終わりました'
+  measure.disabled = false
+}
 
 const webgl2 = document.createElement('canvas').getContext('webgl2') !== null
 const frames: number[] = []
