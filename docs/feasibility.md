@@ -37,7 +37,6 @@
 | 走行計算・通信・経路（vitest） | 53 件すべて成功 |
 | 経路の作成（node --test） | 4 件すべて成功 |
 | 画面の通し（Playwright、模擬センサーと架空コース） | 12 件すべて成功 |
-| GitHub Actions 上での実行 | 未確認 |
 
 自動テストの e2e は Chromium だけで行う。Windows 版の Playwright WebKit には `OffscreenCanvas` がなく、CesiumJS が起動しないため。
 

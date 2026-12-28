@@ -1,4 +1,4 @@
-// テストと CI 用の架空ルート data/routes/sample.geojson と、その建物を作る。実在の道路とは関係ない。
+// テスト用の架空ルート data/routes/sample.geojson と、その建物を作る。実在の道路とは関係ない。
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { resample } from './route-lib.mjs'
 import { buildingsB3dm, buildingsTileset, layoutBuildings } from './sample-buildings.mjs'
