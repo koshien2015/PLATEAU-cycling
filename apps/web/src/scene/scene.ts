@@ -42,10 +42,14 @@ export interface RideScene {
 }
 
 const MB = 1024 * 1024
-const QUALITY: Record<Quality, { resolution: number; sse: number; cache: number }> = {
-  low: { resolution: 0.6, sse: 32, cache: 128 * MB },
-  medium: { resolution: 0.8, sse: 24, cache: 256 * MB },
-  high: { resolution: 1, sse: 16, cache: 384 * MB },
+/**
+ * sse は建物、ground は地形の粗さ。distant は遠くの建物をどれだけ粗くするか。
+ * 描画命令の数が FPS を決めているので（docs/feasibility.md）、近景の見た目が変わらない範囲で大きくしてある。
+ */
+const QUALITY: Record<Quality, { resolution: number; sse: number; ground: number; distant: number; cache: number }> = {
+  low: { resolution: 0.6, sse: 32, ground: 8, distant: 100, cache: 128 * MB },
+  medium: { resolution: 0.8, sse: 24, ground: 6, distant: 100, cache: 256 * MB },
+  high: { resolution: 1, sse: 16, ground: 4, distant: 48, cache: 384 * MB },
 }
 const HEADING_TAU_S = 0.5
 const HEIGHT_TAU_S = 0.3
@@ -98,8 +102,11 @@ export function createRideScene(
   const applyQuality = () => {
     const q = QUALITY[current]
     widget.resolutionScale = q.resolution
+    scene.globe.maximumScreenSpaceError = q.ground
     for (const t of tilesets) {
       t.maximumScreenSpaceError = q.sse
+      t.dynamicScreenSpaceErrorDensity = 1e-3
+      t.dynamicScreenSpaceErrorFactor = q.distant
       t.cacheBytes = q.cache / Math.max(1, tilesets.length)
     }
   }
