@@ -7,9 +7,9 @@ const CLASS_WIDTH_M = {
   unclassified: 5, residential: 5, living_street: 4, service: 4,
 }
 /** 立体交差は同じ高さで交わらない。私道や駐車場の通路は路面を描かない */
-const usable = ({ tags: t }) =>
-  t.highway?.replace(/_link$/, '') in CLASS_WIDTH_M && !t.service && !t.area && (t.layer ?? '0') === '0' &&
-  [t.bridge, t.tunnel, t.covered].every((v) => !v || v === 'no')
+const drivable = ({ tags: t }) =>
+  t.highway?.replace(/_link$/, '') in CLASS_WIDTH_M && !t.service && !t.area && [t.tunnel, t.covered].every((v) => !v || v === 'no')
+const isBridge = (t) => (t.bridge && t.bridge !== 'no') || (t.layer ?? '0') !== '0'
 
 function halfWidthM(t) {
   const width = Number.parseFloat(t.width) || Number(t.lanes) * 3 || CLASS_WIDTH_M[t.highway.replace(/_link$/, '')]
@@ -59,6 +59,7 @@ function cut(line, limit) {
 /**
  * course は [経度, 緯度] の列、bridges はコースが橋になる区間 [m, m]。
  * 交差点から外へ向かう道を { halfM, points } で返す。横切る道は両側の 2 本になる。
+ * 橋につながる道には level を付ける（地形に合わせて下げない）。
  */
 export function crossRoads(course, ways, bridges) {
   const [lon0, lat0] = course[0]
@@ -66,11 +67,12 @@ export function crossRoads(course, ways, bridges) {
   const ky = RAD * EARTH_M
   const flat = ([lon, lat]) => [(lon - lon0) * kx, (lat - lat0) * ky]
   const line = course.map(flat)
-  const roads = ways.filter(usable).map((w) => ({ halfM: halfWidthM(w.tags), pts: w.geometry.map((g) => flat([g.lon, g.lat])) }))
+  const roads = ways.filter(drivable).map((w) => ({ bridge: isBridge(w.tags), halfM: halfWidthM(w.tags), pts: w.geometry.map((g) => flat([g.lon, g.lat])) }))
 
   /** 道の終わりでは、いちばんまっすぐ続く道へつなぐ */
   const extend = (path, from) => {
     let current = from
+    let bridge = from.bridge
     for (let hop = 0; hop < 20 && cut(path, LENGTH_M).total < LENGTH_M; hop++) {
       const end = path.at(-1)
       const heading = sub(end, path.at(-2))
@@ -89,13 +91,27 @@ export function crossRoads(course, ways, bridges) {
       if (!best) break
       path.push(...best.next)
       current = best.road
+      bridge ||= current.bridge
     }
+    return bridge
   }
 
   const found = []
+  const addArms = (road, p, i) => {
+    for (const rest of [road.pts.slice(i), road.pts.slice(0, i).reverse()]) {
+      const path = [p, ...rest.filter((q, k) => k > 0 || length(sub(q, p)) > 0.05)]
+      if (path.length < 2) continue
+      const level = extend(path, road)
+      const arm = cut(path, LENGTH_M)
+      // コース自身と、コースにほぼ沿う道は除く
+      if (arm.total < 12 || distanceToLine(cut(path, 15).line.at(-1), line) < 8) continue
+      found.push({ halfM: road.halfM, level, line: arm.line })
+    }
+  }
   for (const road of roads) {
     let s = 0
-    for (let c = 1; c < line.length; c++) {
+    // 橋は、交わって見えても高さが違う
+    for (let c = 1; c < line.length && !road.bridge; c++) {
       const span = length(sub(line[c], line[c - 1]))
       for (let i = 1; i < road.pts.length; i++) {
         const hit = meet(line[c - 1], line[c], road.pts[i - 1], road.pts[i])
@@ -103,18 +119,14 @@ export function crossRoads(course, ways, bridges) {
         const at = s + hit[0] * span
         if (bridges.some(([from, to]) => at > from && at < to)) continue
         const p = lerp(line[c - 1], line[c], hit[0])
-        for (const rest of [road.pts.slice(i), road.pts.slice(0, i).reverse()]) {
-          const path = [p, ...rest.filter((q, k) => k > 0 || length(sub(q, p)) > 0.05)]
-          if (path.length < 2) continue
-          extend(path, road)
-          const arm = cut(path, LENGTH_M)
-          // コース自身と、コースにほぼ沿う道は除く
-          if (arm.total < 12 || distanceToLine(cut(path, 15).line.at(-1), line) < 8) continue
-          found.push({ halfM: road.halfM, line: arm.line })
-        }
+        addArms(road, p, i)
       }
       s += span
     }
+    // 終点からまっすぐ続く道は、コースと平行なので交点として見つからない
+    const goal = line.at(-1)
+    const i = road.pts.findIndex((q, k) => k > 0 && distanceToLine(goal, [road.pts[k - 1], q]) < 0.5)
+    if (i > 0) addArms(road, goal, i)
   }
   const kept = []
   for (const arm of found.sort((a, b) => b.halfM - a.halfM)) {
@@ -123,6 +135,7 @@ export function crossRoads(course, ways, bridges) {
   }
   return kept.map((k) => ({
     halfM: k.halfM,
+    ...(k.level && { level: true }),
     points: k.line.map(([x, y]) => [+(lon0 + x / kx).toFixed(7), +(lat0 + y / ky).toFixed(7)]),
   }))
 }

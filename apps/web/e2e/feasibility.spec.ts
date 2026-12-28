@@ -9,7 +9,7 @@ test('確認ページで、部品ごとの描画の重さを測れる', async ({
   await page.getByRole('button', { name: '部品を測る' }).click()
   const result = page.locator('#probe')
   await expect(result).toContainText('測定が終わりました', { timeout: 45_000 })
-  for (const name of ['そのまま', '窓なし', '路面なし', '対数深度なし', '解像度 半分', '切り抜きなし', '地面なし', 'そのまま（最後）']) {
+  for (const name of ['そのまま', '窓なし', '路面なし', '木と街灯なし', '対数深度なし', '解像度 半分', '切り抜きなし', '地面なし', 'そのまま（最後）']) {
     await expect(result).toContainText(new RegExp(`${name}\\s+[1-9]\\d* fps\\s+CPU \\d+\\.\\d ms`))
   }
   await expect(page.locator('#info')).toContainText('描画の中断: 0 回')

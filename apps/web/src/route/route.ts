@@ -7,9 +7,13 @@ export interface RoutePoint {
   s: number
 }
 
+export type Range = [from: number, to: number]
+
 /** コースに交わる道。points は交差点から外へ向かう中心線 */
 export interface CrossRoad {
   halfM: number
+  /** 橋へ続くため、地形に合わせて高さを変えない */
+  level?: boolean
   points: LonLat[]
 }
 
@@ -22,6 +26,10 @@ export interface Route {
   /** PLATEAU の建物データ。例 "<市区町村コード>-bldg-lod2-texture-2025" */
   buildingTilesets: string[]
   crossRoads: CrossRoad[]
+  /** 橋の区間（始点からの距離） */
+  bridges: Range[]
+  /** 歩道の上に建物がかかる区間。進む向きの左右 */
+  blocked: { left: Range[]; right: Range[] }
 }
 
 const RAD = Math.PI / 180
@@ -41,15 +49,28 @@ function loadCrossRoads(raw: unknown): CrossRoad[] {
     r && Number.isFinite(r.halfM) && Array.isArray(r.points) && r.points.length >= 2 &&
     r.points.every((p) => Array.isArray(p) && p.length >= 2 && p.every(Number.isFinite))
   if (!Array.isArray(raw) || !raw.every(valid)) throw new Error('交差する道のデータが正しくありません')
-  return (raw as { halfM: number; points: [number, number][] }[]).map((r) => ({
+  return (raw as { halfM: number; level?: boolean; points: [number, number][] }[]).map((r) => ({
     halfM: r.halfM,
+    level: r.level === true,
     points: r.points.map(([lon, lat]) => ({ lon, lat })),
   }))
 }
 
+function loadRanges(raw: unknown): Range[] {
+  if (raw === undefined) return []
+  if (!Array.isArray(raw) || !raw.every((r) => Array.isArray(r) && r.length === 2 && r.every(Number.isFinite))) {
+    throw new Error('ルートの区間は [始まり, 終わり] の数値で指定してください')
+  }
+  return raw as Range[]
+}
+
 export function loadRoute(geojson: unknown): Route {
   const f = geojson as {
-    properties?: Partial<Pick<Route, 'id' | 'version' | 'name' | 'buildingTilesets'>> & { crossRoads?: unknown }
+    properties?: Partial<Pick<Route, 'id' | 'version' | 'name' | 'buildingTilesets'>> & {
+      crossRoads?: unknown
+      bridges?: unknown
+      blocked?: { left?: unknown; right?: unknown }
+    }
     geometry?: { type?: string; coordinates?: unknown }
   } | null
   const p = f?.properties
@@ -80,6 +101,8 @@ export function loadRoute(geojson: unknown): Route {
     points,
     buildingTilesets: p.buildingTilesets,
     crossRoads: loadCrossRoads(p.crossRoads),
+    bridges: loadRanges(p.bridges),
+    blocked: { left: loadRanges(p.blocked?.left), right: loadRanges(p.blocked?.right) },
   }
 }
 

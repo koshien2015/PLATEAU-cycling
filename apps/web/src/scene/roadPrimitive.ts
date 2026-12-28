@@ -18,7 +18,7 @@ import {
   type TerrainProvider,
 } from 'cesium'
 import type { LonLat, Route } from '../route/route'
-import { X_STRIDE, crossOutline, crossWalls, layoutCross, levelCross } from './crossRoad'
+import { MARKINGS_END_M, X_STRIDE, crossOutline, crossWalls, layoutCross, levelCross } from './crossRoad'
 import { CARRIAGEWAY_HALF_M, ROAD_HALF_M, clipOutlines, roadBase, roadRows, roadWalls, type EdgeHeights, type RoadVertex } from './road'
 
 // 路面の模様。st は (中心線からの距離, 始点からの距離)、単位は m。
@@ -37,8 +37,8 @@ const SOURCE = `
       line = max(line, stripe * roadBand(s, 0.6, 2.8, bs) * step(side, half_ - 0.3));
     }
     if (half_ > 2.9) {
-      line = max(line, roadBand(side, -1.0, 0.07, bx) * step(4.4, s) * mix(roadBand(mod(s, 10.0), 0.0, 5.0, bs), 0.5, far));
-      line = max(line, roadBand(s, 4.0, 4.4, bs) * step(0.0, x) * step(side, half_ - 0.4));
+      line = max(line, roadBand(side, -1.0, 0.07, bx) * step(CROSSING, s) * mix(roadBand(mod(s, 10.0), 0.0, 5.0, bs), 0.5, far));
+      line = max(line, roadBand(s, CROSSING - 0.4, CROSSING, bs) * step(0.0, x) * step(side, half_ - 0.4));
     }
     return mix(color, vec3(0.88, 0.88, 0.85), line * 0.92);
   }
@@ -72,6 +72,7 @@ const SOURCE = `
   }`
   .replaceAll('HALF', CARRIAGEWAY_HALF_M.toFixed(2))
   .replaceAll('EDGE', ROAD_HALF_M.toFixed(2))
+  .replaceAll('CROSSING', MARKINGS_END_M.toFixed(2))
   .replaceAll('STRIDE', X_STRIDE.toFixed(1))
 
 function instance(rows: RoadVertex[][]): GeometryInstance {
@@ -127,7 +128,7 @@ export async function createRoad(route: Route, terrain: TerrainProvider): Promis
   const crossed = await Promise.all(
     crossings.map(async (c) => {
       const [l, center, r] = await Promise.all([0, 1, 2].map((j) => heights(c.rows, (row) => row[j]!)))
-      const level = levelCross(c.rows, center!)
+      const level = levelCross(c.rows, c.road.level ? [] : center!)
       return { surface: level, walls: crossWalls(c.road, roads, level, { left: l!, right: r! }) }
     }),
   )

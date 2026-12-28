@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { loadRoute, type CrossRoad } from '../route/route'
-import { crossWalls, decodeX, layoutCross, levelCross } from './crossRoad'
+import { MARKINGS_END_M, crossWalls, decodeX, layoutCross, levelCross } from './crossRoad'
 import { CARRIAGEWAY_HALF_M, KERB_M, ROAD_HALF_M, roadRows } from './road'
 
 const M_LAT = 1 / 111195
@@ -28,9 +28,10 @@ test.each([['直角', east], ['斜め', skew]])('%sに交わる道は、車道�
   expect(decodeX(rows[0]![0]!.x)).toEqual({ halfM: 3, x: -3 })
   expect(decodeX(rows[0]!.at(-1)!.x)).toEqual({ halfM: 3, x: 3 })
 })
-test('コースの終点から先へ続く道は、すき間なくつながる', () => {
-  const rows = layoutCross(course, road(3, [0, 100], [0, 145]))!
-  expect(xy(rows[0]![1]!)[1]).toBeLessThan(100.3)
+test('コースの終点から先へ続く道は、少し重ねてつなぎ、横断歩道は描かない', () => {
+  const rows = layoutCross(course, road(6, [0, 100], [0, 145]))!
+  for (const v of rows[0]!) expect(xy(v)[1]).toBeLessThan(99.8)
+  for (const v of rows.flat()) expect(v.s).toBeGreaterThan(MARKINGS_END_M)
 })
 test('コースに沿うだけの道は作らない', () => {
   expect(layoutCross(course, road(3, [0, 20], [1, 60]))).toBeNull()

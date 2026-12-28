@@ -19,6 +19,18 @@ export function resample(points, stepM = 5) {
   return out
 }
 
+/** hit が真の地点を、前後に marginM を足してつなげた区間 [始まり, 終わり] にまとめる */
+export function rangesWhere(s, hit, marginM) {
+  const out = []
+  s.forEach((at, i) => {
+    if (!hit[i]) return
+    const [from, to] = [Math.max(s[0], at - marginM), Math.min(s.at(-1), at + marginM)]
+    if (out.length && from <= out.at(-1)[1]) out.at(-1)[1] = to
+    else out.push([from, to])
+  })
+  return out
+}
+
 const SPIKE_WINDOW_M = 140
 const SPIKE_M = 1
 const SMOOTH_WINDOW_M = 30

@@ -48,3 +48,10 @@ test('同じ向きに重なる道は 1 本にまとめる', () => {
   assert.deepEqual(roads.map((r) => r.halfM), [4])
   assert.ok(distanceM(roads[0].points[0], at([0, 52])) < 0.1)
 })
+test('コースの終点から先へまっすぐ続く道も含める', () => {
+  assert.deepEqual(ends(find([way([[0, 100], [100, 100], [200, 100]])])), [[145, 100]])
+  assert.deepEqual(ends(find([way([[0, 100], [250, 100]])])), [[145, 100]])
+  const [bridge] = find([way([[100, 100], [130, 100]], { bridge: 'yes', layer: '1' }), way([[130, 100], [200, 100]])])
+  assert.deepEqual(back(bridge.points.at(-1)), [145, 100])
+  assert.equal(bridge.level, true)
+})

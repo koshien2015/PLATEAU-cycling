@@ -14,7 +14,7 @@ test('交差する道は省略でき、あれば座標の列として読む', ()
   expect(line(coords).crossRoads).toEqual([])
   const points = [[140, 36.0005], [140.0004, 36.0005]]
   expect(line(coords, { crossRoads: [{ halfM: 3, points }] }).crossRoads).toEqual([
-    { halfM: 3, points: points.map(([lon, lat]) => ({ lon, lat })) },
+    { halfM: 3, level: false, points: points.map(([lon, lat]) => ({ lon, lat })) },
   ])
   expect(() => line(coords, { crossRoads: [{ halfM: 3, points: [[140, 36]] }] })).toThrow('交差する道')
 })

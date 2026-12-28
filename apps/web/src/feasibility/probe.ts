@@ -14,7 +14,7 @@ const LOAD = 2.5
 const SETTLE_FRAMES = 20
 const SETTLE_LIMIT_MS = 15_000
 
-function variants({ widget, tilesets, facade, road }: SceneParts): { list: [string, () => void][]; restore: () => void } {
+function variants({ widget, tilesets, facade, road, scenery }: SceneParts): { list: [string, () => void][]; restore: () => void } {
   const { scene } = widget
   const plain = new CustomShader({
     lightingModel: LightingModel.UNLIT,
@@ -29,6 +29,7 @@ function variants({ widget, tilesets, facade, road }: SceneParts): { list: [stri
       t.show = true
     }
     if (road) road.show = true
+    if (scenery) scenery.show = true
     scene.globe.show = true
     if (scene.globe.clippingPolygons) scene.globe.clippingPolygons.enabled = true
     if (scene.skyAtmosphere) scene.skyAtmosphere.show = true
@@ -45,6 +46,7 @@ function variants({ widget, tilesets, facade, road }: SceneParts): { list: [stri
     ['窓なし', change(() => tilesets.forEach((t) => (t.customShader = plain)))],
     ['建物なし', change(() => tilesets.forEach((t) => (t.show = false)))],
     ['路面なし', change(() => road && (road.show = false))],
+    ['木と街灯なし', change(() => scenery && (scenery.show = false))],
     ['空なし', change(() => scene.skyAtmosphere && (scene.skyAtmosphere.show = false))],
     ['なめらか処理なし', change(() => (scene.msaaSamples = 1))],
     ['対数深度なし', change(() => (scene.logarithmicDepthBuffer = false))],

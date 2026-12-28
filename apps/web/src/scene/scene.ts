@@ -17,6 +17,7 @@ import { headingAt, positionAt, type Route } from '../route/route'
 import { EYE_ABOVE_ROAD_M, approach, approachAngle } from './camera'
 import { createFacade, paintBuildings } from './facade'
 import { createRoad } from './roadPrimitive'
+import { createScenery } from './sceneryPrimitive'
 import {
   ATTRIBUTION,
   ORTHO_MAX_LEVEL,
@@ -38,6 +39,7 @@ export interface SceneParts {
   tilesets: readonly Cesium3DTileset[]
   facade: CustomShader
   road: Primitive | null
+  scenery: Primitive | null
 }
 
 export interface RideScene {
@@ -145,6 +147,8 @@ export function createRideScene(
   )
 
   let roadPrimitive: Primitive | null = null
+  const scenery = createScenery(route)
+  if (scenery) widget.scene.primitives.add(scenery)
   const start = route.points[0]!
   const facade = createFacade(Cartesian3.fromDegrees(start.lon, start.lat, 0))
   scene.preRender.addEventListener(() => facade.update(camera))
@@ -238,7 +242,7 @@ export function createRideScene(
   void loadPending()
 
   return {
-    parts: () => ({ widget, tilesets, facade: facade.shader, road: roadPrimitive }),
+    parts: () => ({ widget, tilesets, facade: facade.shader, road: roadPrimitive, scenery }),
     setProgress,
     setQuality(q) {
       current = q

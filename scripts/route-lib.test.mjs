@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { resample, smoothHeights } from './route-lib.mjs'
+import { rangesWhere, resample, smoothHeights } from './route-lib.mjs'
 
 const s = Array.from({ length: 121 }, (_, i) => i * 5)
 const grades = (h) => h.slice(1).map((x, i) => Math.abs(x - h[i]) / 5)
@@ -24,4 +24,11 @@ test('補間は 5m 以下で元の頂点を残す', () => {
   const out = resample([[140, 36], [140, 36.0001], [140, 36.0002]])
   assert.ok(out.some((p) => p[1] === 36.0001))
   assert.equal(out.length, 7)
+})
+test('条件に当てはまる地点を、前後の余白をつけた区間にまとめる', () => {
+  const at = [0, 3, 6, 9, 12, 15, 18, 21, 24]
+  const hit = at.map((x) => x === 0 || x === 3 || x === 15 || x === 18)
+  assert.deepEqual(rangesWhere(at, hit, 1.5), [[0, 4.5], [13.5, 19.5]])
+  assert.deepEqual(rangesWhere(at, hit, 6), [[0, 24]])
+  assert.deepEqual(rangesWhere(at, at.map(() => false), 1.5), [])
 })

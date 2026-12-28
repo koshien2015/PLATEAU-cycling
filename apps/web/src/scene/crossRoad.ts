@@ -4,6 +4,10 @@ import { CARRIAGEWAY_HALF_M, ROAD_HALF_M, isOverRoad, moveM, type EdgeHeights, t
 // コースに交わる道の路面。コースの車道の端に少し重ね、交差点から外へ延ばす
 const START_M = CARRIAGEWAY_HALF_M - 0.5
 const LIFT_M = 0.03
+const STEP_M = 0.25
+const OVERLAP_M = 0.5
+/** 横断歩道と停止線は、車道の端からここまでに描く (m) */
+export const MARKINGS_END_M = 4.4
 const ROW_M = 2
 const MAX_GRADE = 0.08
 /** 交差点の幅のうちはコースの勾配に合わせ、この距離で道なりの高さに移る */
@@ -23,7 +27,7 @@ export function decodeX(encoded: number) {
 }
 
 /** コースの中心線からの距離と、いちばん近い地点。beyond は始点の手前か終点の先 */
-function nearCourse(route: Route, p: LonLat) {
+export function nearCourse(route: Route, p: LonLat) {
   let best = { m: Infinity, s: 0, beyond: false }
   const last = route.points.length - 1
   for (let i = 1; i <= last; i++) {
@@ -69,12 +73,15 @@ export function layoutCross(route: Route, road: CrossRoad): CrossVertex[][] | nu
   const limit = Math.min(30, lengthM)
   const starts = columns.map((x) => {
     let start = 0
-    for (let t = 0; t <= limit; t += 0.25) {
+    for (let t = 0; t <= limit; t += STEP_M) {
       const near = nearCourse(route, point(t, x))
-      if (near.m < START_M && !near.beyond) start = t + 0.25
+      if (near.m < START_M && !near.beyond) start = t + STEP_M
     }
     return start
   })
+  // コースの終点からまっすぐ続く道。コースに少し重ねて、すき間を防ぐ
+  const onward = starts[1]! <= STEP_M
+  if (onward) starts.fill(-OVERLAP_M)
   const first = Math.max(...starts)
   let end = lengthM
   for (let t = first + 8; t < end; t++) {
@@ -86,13 +93,14 @@ export function layoutCross(route: Route, road: CrossRoad): CrossVertex[][] | nu
   const count = Math.ceil((end - first) / ROW_M)
   return Array.from({ length: count + 1 }, (_, i) =>
     columns.map((x, j) => {
-      const p = point(starts[j]! + ((end - starts[j]!) * i) / count, x)
+      const t = starts[j]! + ((end - starts[j]!) * i) / count
+      const p = point(t, x)
       const near = nearCourse(route, p)
       return {
         ...p,
         h: positionAt(route, near.s).h + LIFT_M,
         x: encodeX(road.halfM, x),
-        s: Math.max(0, near.m - START_M),
+        s: onward ? t + MARKINGS_END_M + 1 : Math.max(0, near.m - START_M),
         away: Math.max(0, near.m - ROAD_HALF_M),
       }
     }),

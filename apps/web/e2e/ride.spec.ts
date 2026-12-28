@@ -198,9 +198,9 @@ test('操作できるものはすべて 44px 以上', async ({ page, gateway }) 
 
 test('建物に窓のある外壁が描かれ、演出だと分かる', async ({ page, gateway }) => {
   await page.goto(gateway.url)
-  await expect(page.getByText('窓と外壁の色、路面や白線は演出')).toBeVisible()
+  await expect(page.getByText('窓と外壁の色、路面や白線、木と街灯は演出')).toBeVisible()
   await startRide(page, gateway)
-  // 明るい壁と暗い窓の境目が、横 1 列に何度も現れる
+  // 明るい壁と暗い窓の境目が、横 1 列に何度も現れる（窓がないと、木や街灯があっても 70 ほど）
   const edges = async () => {
     const png = (await page.screenshot()).toString('base64')
     return page.evaluate(async (data) => {
@@ -221,7 +221,7 @@ test('建物に窓のある外壁が描かれ、演出だと分かる', async ({
       return most
     }, png)
   }
-  await expect(async () => expect(await edges()).toBeGreaterThan(40)).toPass({ timeout: 20_000 })
+  await expect(async () => expect(await edges()).toBeGreaterThan(110)).toPass({ timeout: 20_000 })
   await expect(page.getByRole('alert')).toHaveCount(0)
 })
 
