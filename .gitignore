@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.venv/
+__pycache__/
+.pytest_cache/
+test-results/
+playwright-report/
+captures/
+*.tsbuildinfo
+
+# 走行コースの実座標（場所が分かるため Git に入れない）
+data/routes/local/
