@@ -9,12 +9,12 @@ function run(s: RideState, seconds: number, powerW: number | null) {
   return s
 }
 
-test.each([[0, 0], [-5, 0], [50, 12.36], [80, 16], [120, 20], [300, 32]])('%dW → %d km/h', (w, v) =>
+test.each([[0, 0], [-5, 0], [50, 18.53], [80, 24], [120, 30], [300, 40]])('%dW → %d km/h', (w, v) =>
   expect(targetSpeedKph(w)).toBeCloseTo(v, 1))
 test('開始前は動かない', () => expect(run(initialRide, 5, 80)).toEqual(initialRide))
-test('80W で前進し 16km/h に収束', () => {
+test('80W で前進し 24km/h に収束', () => {
   const s = run(riding, 20, 80)
-  expect(s.speedKph).toBeCloseTo(16, 1)
+  expect(s.speedKph).toBeCloseTo(24, 1)
   expect(s.distanceM).toBeGreaterThan(60)
 })
 test('0W で 12 秒以内に完全停止', () => expect(run(run(riding, 20, 80), 12, 0).speedKph).toBe(0))

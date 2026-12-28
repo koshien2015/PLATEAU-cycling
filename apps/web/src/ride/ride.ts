@@ -1,9 +1,9 @@
 /** 速度式や定数を変えたら上げる。走行履歴とゴーストの比較条件に使う。 */
-export const SPEED_MODEL_VERSION = 1
+export const SPEED_MODEL_VERSION = 2
 
 const POWER_TAU_S = 1
 const SPEED_TAU_S = 1.5
-const MAX_SPEED_KPH = 32
+const MAX_SPEED_KPH = 40
 const MIN_POWER_W = 1
 const STOP_BELOW_KPH = 0.5
 /** これを超える間隔は、スリープやタブ切替からの復帰とみなして進めない */
@@ -30,7 +30,7 @@ export const initialRide: RideState = {
 }
 
 export function targetSpeedKph(filteredPowerW: number): number {
-  return Math.min(MAX_SPEED_KPH, 16 * Math.pow(Math.max(0, filteredPowerW) / 80, 0.55))
+  return Math.min(MAX_SPEED_KPH, 24 * Math.pow(Math.max(0, filteredPowerW) / 80, 0.55))
 }
 
 export type RideAction = 'start' | 'pause' | 'resume' | 'end' | 'reset'
