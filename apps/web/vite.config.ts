@@ -5,7 +5,10 @@ import { viteStaticCopy } from 'vite-plugin-static-copy'
 const cesium = 'node_modules/cesium/Build/Cesium'
 
 export default defineConfig({
-  define: { CESIUM_BASE_URL: JSON.stringify('/cesiumStatic/') },
+  define: {
+    CESIUM_BASE_URL: JSON.stringify('/cesiumStatic/'),
+    BUILT_AT: JSON.stringify(new Date().toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })),
+  },
   plugins: [
     react(),
     viteStaticCopy({

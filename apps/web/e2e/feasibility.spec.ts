@@ -5,6 +5,10 @@ test.beforeEach(async ({ page, gateway }) => {
   await expect(page.locator('#info')).toContainText('準備完了')
 })
 
+test('確認ページに、画面を作った日時が出る', async ({ page }) => {
+  await expect(page.locator('#info')).toContainText(/画面の版: \d+\/\d+ \d+:\d{2}/)
+})
+
 test('確認ページで、部品ごとの描画の重さを測れる', async ({ page }) => {
   await page.getByRole('button', { name: '部品を測る' }).click()
   const result = page.locator('#probe')

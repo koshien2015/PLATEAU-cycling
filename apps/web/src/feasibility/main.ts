@@ -4,6 +4,8 @@ import { CourseRecorder } from './course'
 import { probe } from './probe'
 import { createRideScene, type Quality, type SceneStatus } from '../scene/scene'
 
+declare const BUILT_AT: string
+
 const SPEED_MPS = 16 / 3.6
 const FPS_WINDOW_MS = 5000
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
@@ -106,6 +108,8 @@ function frame(now: number) {
     shown = now
     const gaps = frames.slice(1).map((t, i) => t - frames[i]!)
     info.textContent = [
+      // 端末が古い画面のままかどうかを見分ける
+      `画面の版: ${BUILT_AT}`,
       `地図: ${status.kind === 'failed' ? status.message : { loading: '読み込み中', ready: '準備完了' }[status.kind]}`,
       `FPS: 平均 ${(((frames.length - 1) * 1000) / (now - frames[0]!)).toFixed(0)} / 最低 ${(1000 / Math.max(...gaps)).toFixed(0)}（直近 5 秒）`,
       `位置: ${distance.toFixed(0)} / ${route!.lengthM.toFixed(0)} m`,
