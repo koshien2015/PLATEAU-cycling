@@ -20,10 +20,10 @@ export interface Route {
 const RAD = Math.PI / 180
 const EARTH_M = 6371008.8
 
-type LonLat = { lon: number; lat: number }
+export type LonLat = { lon: number; lat: number }
 
 /** a から見た b の東・北方向の距離 (m)。数 km までの近似。 */
-function offsetM(a: LonLat, b: LonLat): [east: number, north: number] {
+export function offsetM(a: LonLat, b: LonLat): [east: number, north: number] {
   const midLat = ((a.lat + b.lat) / 2) * RAD
   return [(b.lon - a.lon) * RAD * Math.cos(midLat) * EARTH_M, (b.lat - a.lat) * RAD * EARTH_M]
 }

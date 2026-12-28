@@ -1,11 +1,4 @@
 export const EYE_ABOVE_ROAD_M = 1.6
-export const MIN_ABOVE_GROUND_M = 1.4
-
-/** 目線の楕円体高。地形が路面より高く描かれている間は、地中に潜らない高さまで上げる。 */
-export function cameraHeight(roadM: number, groundM: number | undefined): number {
-  const eye = roadM + EYE_ABOVE_ROAD_M
-  return groundM === undefined ? eye : Math.max(eye, groundM + MIN_ABOVE_GROUND_M)
-}
 
 export function approach(current: number, target: number, dtS: number, tauS: number): number {
   return current + (target - current) * (1 - Math.exp(-dtS / tauS))

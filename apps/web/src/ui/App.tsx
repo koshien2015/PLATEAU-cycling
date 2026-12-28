@@ -158,7 +158,7 @@ export function App() {
         <div className="panel dialog">
           <h1>{route.name}</h1>
           <p>{formatKm(route.lengthM)} km。バイクの負荷は本体で調整してください。</p>
-          <p className="note">建物の形は PLATEAU のデータ、窓と外壁の色は演出です。</p>
+          <p className="note">建物の形は PLATEAU のデータです。窓と外壁の色、路面や白線は演出です。</p>
           {routes.length > 1 && (
             <label>
               コース

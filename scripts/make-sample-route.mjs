@@ -5,7 +5,8 @@ import { buildingsB3dm, buildingsTileset, layoutBuildings } from './sample-build
 
 const M_LAT = 1 / 111195
 const M_LON = M_LAT / Math.cos((36 * Math.PI) / 180)
-const corners = [[0, 0, 40], [0, 300, 40], [300, 300, 52], [300, 600, 52], [593, 600, 45]]
+// 周囲の地形は約 49m の平地。それより低くすると、道が切り通しの底になる
+const corners = [[0, 0, 49.5], [0, 300, 49.5], [300, 300, 52], [300, 600, 52], [593, 600, 49.5]]
 const coordinates = resample(corners.map(([x, y, h]) => [140 + x * M_LON, 36 + y * M_LAT, h])).map(
   ([lon, lat, h]) => [+lon.toFixed(7), +lat.toFixed(7), +h.toFixed(2)],
 )

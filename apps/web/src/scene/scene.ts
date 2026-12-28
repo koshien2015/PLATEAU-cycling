@@ -3,7 +3,6 @@ import {
   Cesium3DTileset,
   CesiumTerrainProvider,
   CesiumWidget,
-  Cartographic,
   Color,
   ImageryLayer,
   Ion,
@@ -13,8 +12,9 @@ import {
   UrlTemplateImageryProvider,
 } from 'cesium'
 import { headingAt, positionAt, type Route } from '../route/route'
-import { approach, approachAngle, cameraHeight } from './camera'
+import { EYE_ABOVE_ROAD_M, approach, approachAngle } from './camera'
 import { createFacade, paintBuildings } from './facade'
+import { createRoad } from './roadPrimitive'
 import {
   ATTRIBUTION,
   ORTHO_MAX_LEVEL,
@@ -77,6 +77,9 @@ export function createRideScene(
   scene.screenSpaceCameraController.enableInputs = false
   scene.globe.baseColor = Color.fromCssColorString('#8d9488')
   scene.globe.depthTestAgainstTerrain = true
+  // Cesium は切り抜く前の地形と比べてカメラが地中にあると判定し、空を消す。
+  // カメラは常に路面の上なので、高さを「不明」と答えて判定させない
+  scene.globe.getHeight = () => undefined
   // 明るい日中に固定する（日本時間 11 時ごろ）
   widget.clock.currentTime = JulianDate.fromIso8601('2026-05-15T02:00:00Z')
   widget.clock.shouldAnimate = false
@@ -130,7 +133,11 @@ export function createRideScene(
       name: '地形',
       load: async () => {
         const terrain = await CesiumTerrainProvider.fromUrl(TERRAIN_URL, { requestVertexNormals: true })
-        if (!destroyed) scene.terrainProvider = terrain
+        const road = await createRoad(route, terrain)
+        if (destroyed) return
+        scene.terrainProvider = terrain
+        scene.globe.clippingPolygons = road.clipping
+        scene.primitives.add(road.primitive)
       },
     },
     ...route.buildingTilesets.map((spec) => ({
@@ -176,8 +183,7 @@ export function createRideScene(
     if (destroyed) return
     const p = positionAt(route, s)
     const targetHeading = headingAt(route, s)
-    const ground = scene.globe.getHeight(Cartographic.fromDegrees(p.lon, p.lat))
-    const targetHeight = cameraHeight(p.h, ground)
+    const targetHeight = p.h + EYE_ABOVE_ROAD_M
     if (Math.abs(s - lastS) < JUMP_M) {
       heading = approachAngle(heading, targetHeading, dtS, HEADING_TAU_S)
       height = approach(height, targetHeight, dtS, HEIGHT_TAU_S)

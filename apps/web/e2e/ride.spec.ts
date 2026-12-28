@@ -176,7 +176,7 @@ test('操作できるものはすべて 44px 以上', async ({ page, gateway }) 
 
 test('建物に窓のある外壁が描かれ、演出だと分かる', async ({ page, gateway }) => {
   await page.goto(gateway.url)
-  await expect(page.getByText('窓と外壁の色は演出')).toBeVisible()
+  await expect(page.getByText('窓と外壁の色、路面や白線は演出')).toBeVisible()
   await startRide(page, gateway)
   // 明るい壁と暗い窓の境目が、横 1 列に何度も現れる
   const edges = async () => {
@@ -200,6 +200,27 @@ test('建物に窓のある外壁が描かれ、演出だと分かる', async ({
     }, png)
   }
   await expect(async () => expect(await edges()).toBeGreaterThan(40)).toPass({ timeout: 20_000 })
+  await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
+test('足元にアスファルトの路面が描かれる', async ({ page, gateway }) => {
+  await startRide(page, gateway)
+  // 画面下寄り、中央線を避けた位置の色。地面の下地は緑がかった明るい灰色
+  const color = async () => {
+    const png = (await page.screenshot()).toString('base64')
+    return page.evaluate(async (data) => {
+      const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob())
+      const g = new OffscreenCanvas(image.width, image.height).getContext('2d')!
+      g.drawImage(image, 0, 0)
+      const { data: px } = g.getImageData(image.width * 0.42, image.height * 0.62, 20, 20)
+      return Math.max(...[0, 1, 2].map((c) => px.filter((_, i) => i % 4 === c).reduce((a, b) => a + b, 0) / 400))
+    }, png)
+  }
+  await expect(async () => {
+    const level = await color()
+    expect(level).toBeGreaterThan(60)
+    expect(level).toBeLessThan(125)
+  }).toPass({ timeout: 20_000 })
   await expect(page.getByRole('alert')).toHaveCount(0)
 })
 
