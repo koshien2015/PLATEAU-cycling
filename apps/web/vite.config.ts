@@ -16,7 +16,14 @@ export default defineConfig({
       })),
     }),
   ],
-  server: { fs: { allow: ['../..'] } },
+  server: {
+    fs: { allow: ['../..'] },
+    // 開発時は gateway を --dev-origin http://localhost:5173 付きで起動する
+    proxy: {
+      '/api': 'http://127.0.0.1:8000',
+      '/ws': { target: 'ws://127.0.0.1:8000', ws: true },
+    },
+  },
   build: {
     chunkSizeWarningLimit: 6000,
     rollupOptions: { input: ['index.html', 'feasibility.html'] },

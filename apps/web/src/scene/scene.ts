@@ -163,6 +163,7 @@ export function createRideScene(
   let heading = 0
   let height = 0
   const setProgress = (s: number, dtS: number) => {
+    if (destroyed) return
     const p = positionAt(route, s)
     const targetHeading = headingAt(route, s)
     const ground = scene.globe.getHeight(Cartographic.fromDegrees(p.lon, p.lat))
