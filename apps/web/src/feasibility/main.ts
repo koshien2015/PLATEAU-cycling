@@ -1,5 +1,6 @@
 // iPad の実機確認用ページ。センサーなしで一定速度で進み、描画性能を表示する。
 import { availableRoutes } from '../route/catalog'
+import { CourseRecorder } from './course'
 import { probe } from './probe'
 import { createRideScene, type Quality, type SceneStatus } from '../scene/scene'
 
@@ -36,19 +37,47 @@ const quality = el<HTMLSelectElement>('quality')
 quality.onchange = () => scene.setQuality(quality.value as Quality)
 
 // 1 項目 4 秒（待ち時間を含めて 6 秒）、全部で約 1 分
-const probeMs = Number(new URLSearchParams(location.search).get('probeMs') ?? 4000)
+const params = new URLSearchParams(location.search)
+const probeMs = Number(params.get('probeMs') ?? 4000)
+// コースの計測は 32km/h で走り、約 2 分 15 秒かかる
+const probeSpeedMps = Number(params.get('probeSpeed') ?? 32) / 3.6
+const courseButton = el<HTMLButtonElement>('course')
+let recorder: CourseRecorder | null = null
+let renderStarted = 0
+let cpuMs = 0
+scene.parts().widget.scene.preUpdate.addEventListener(() => (renderStarted = performance.now()))
+scene.parts().widget.scene.postRender.addEventListener(() => (cpuMs = performance.now() - renderStarted))
 const measure = el<HTMLButtonElement>('measure')
 const report = el('probe')
 measure.onclick = async () => {
   if (status.kind !== 'ready') return
   if (moving) move.click()
-  measure.disabled = true
+  setBusy(true)
   report.textContent = '測定中です。画面に触らないでください\n'
   await probe(scene.parts(), probeMs, (r) => {
     report.textContent += `${r.name}  ${r.fps.toFixed(0)} fps  CPU ${r.cpuMs.toFixed(1)} ms\n`
   })
   report.textContent += '測定が終わりました'
-  measure.disabled = false
+  setBusy(false)
+}
+function setBusy(busy: boolean) {
+  for (const b of [measure, courseButton, move, slider, quality]) b.disabled = busy
+}
+courseButton.onclick = () => {
+  if (status.kind !== 'ready') return
+  if (moving) move.click()
+  distance = 0
+  recorder = new CourseRecorder(route.lengthM)
+  setBusy(true)
+  report.textContent = '始点から終点まで走って測定中です。画面に触らないでください'
+}
+function finishCourse(r: CourseRecorder) {
+  recorder = null
+  setBusy(false)
+  report.textContent =
+    r.rows()
+      .map((s) => `${s.fromM}–${s.toM.toFixed(0)}m  ${s.fps.toFixed(0)} fps  最長 ${s.longestMs.toFixed(0)} ms  CPU ${s.cpuMs.toFixed(1)} ms`)
+      .join('\n') + '\n測定が終わりました'
 }
 
 const webgl2 = document.createElement('canvas').getContext('webgl2') !== null
@@ -56,11 +85,18 @@ const frames: number[] = []
 let last = performance.now()
 let shown = 0
 function frame(now: number) {
-  const dt = Math.min((now - last) / 1000, 0.25)
+  const frameMs = now - last
+  const dt = Math.min(frameMs / 1000, 0.25)
   last = now
   if (moving) {
     distance = (distance + SPEED_MPS * dt) % route!.lengthM
     slider.value = String(distance)
+  }
+  if (recorder) {
+    recorder.add(distance, frameMs, cpuMs)
+    distance = Math.min(distance + probeSpeedMps * dt, route!.lengthM)
+    slider.value = String(distance)
+    if (distance >= route!.lengthM) finishCourse(recorder)
   }
   scene.setProgress(distance, dt)
 
