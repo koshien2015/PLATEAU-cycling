@@ -1,4 +1,4 @@
-"""gateway の起動。python -m gateway.server --source mock [--lan <PC の LAN IPv4>]"""
+"""gateway の起動。python -m gateway.server --source mock|ble [--lan <PC の LAN IPv4>]"""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from pathlib import Path
 
 import uvicorn
 
+from ..sensors.ble import BleSource
 from ..sensors.mock import MockSource
 from .app import create_app
 from .security import new_code
@@ -20,6 +21,7 @@ PRIVATE = [IPv4Network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/
 
 @dataclass(frozen=True)
 class Config:
+    source: str
     host: str
     port: int
     origins: set[str]
@@ -38,7 +40,7 @@ def _lan_address(text: str) -> str:
 
 def build_config(argv: list[str] | None = None) -> Config:
     p = argparse.ArgumentParser(prog="gateway.server")
-    p.add_argument("--source", required=True, choices=["mock"], help="mock は模擬センサー。実機は Phase C で対応")
+    p.add_argument("--source", required=True, choices=["mock", "ble"], help="mock は模擬センサー、ble は実機")
     p.add_argument("--lan", type=_lan_address, metavar="IPv4", help="LAN に公開するときの PC のアドレス")
     p.add_argument("--port", type=int, default=8000)
     p.add_argument("--dev-origin", help="開発用。Vite など、接続を許可するオリジン")
@@ -47,7 +49,7 @@ def build_config(argv: list[str] | None = None) -> Config:
     origins = {f"http://{h}:{a.port}" for h in hosts}
     if a.dev_origin:
         origins.add(a.dev_origin.rstrip("/"))
-    return Config(hosts[0], a.port, origins, bool(a.dev_origin))
+    return Config(a.source, hosts[0], a.port, origins, bool(a.dev_origin))
 
 
 def main() -> int:
@@ -57,10 +59,13 @@ def main() -> int:
         return 1
     code = new_code()
     app = create_app(
-        MockSource(), code=code, origins=config.origins,
+        BleSource() if config.source == "ble" else MockSource(), code=code, origins=config.origins,
         static_dir=WEB_DIST if WEB_DIST.exists() else None,
     )
-    print("モード: MOCK（模擬センサー。実機ではありません）")
+    if config.source == "ble":
+        print("モード: 実機（BLE）。純正アプリを終了し、ペダルを回してバイクを起こしてください")
+    else:
+        print("モード: MOCK（模擬センサー。実機ではありません）")
     print(f"接続コード: {code}")
     print(f"開く URL: http://{config.host}:{config.port}/?code={code}", flush=True)
     # アクセスログには接続コード付きの URL が残るため出さない

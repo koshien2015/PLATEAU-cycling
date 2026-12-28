@@ -14,6 +14,11 @@ def test_source_is_required():
         build_config([])
 
 
+def test_source_is_mock_only_when_asked():
+    assert config().source == "mock"
+    assert build_config(["--source", "ble"]).source == "ble"
+
+
 def test_default_is_localhost_only():
     c = config()
     assert c.host == "127.0.0.1" and c.port == 8000

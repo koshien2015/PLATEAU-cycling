@@ -47,6 +47,19 @@ powershell -ExecutionPolicy Bypass -File scripts\start-mock.ps1 -Lan
 
 接続コードは起動のたびに変わります。途中で PC 側を起動し直したときは、新しいコードを画面に入力すると続きから走れます。
 
+## 実機のバイクで走る
+
+1. バイクの純正アプリを、つないだことのある iPhone / iPad すべてで終了します。
+2. ペダルを回してバイクを起こし、PC で起動します。
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\start-ride.ps1 -Lan
+   ```
+
+3. PowerShell に「バイク: 接続しました」と出たら、iPad で URL を開いて「開始」を押します。
+
+切れても自動でつなぎ直します。心拍計は任意で、見つかれば自動でつながります。PC は値を受け取るだけで、バイクの負荷は変えません。確認できているバイクは MG03 だけです。
+
 ## バイクと心拍計を調べる
 
 バイクや心拍計が PC からどう見えるかを調べる道具があります。値を読むだけで、機器の設定は変えません。手順は [docs/device-checklist.md](docs/device-checklist.md) にあります。
@@ -61,7 +74,8 @@ uv run --directory services/gateway python -m gateway.sensors.ble_cli scan
 |---|---|
 | iPad からつながらない | `powershell -ExecutionPolicy Bypass -File scripts\diagnose-lan.ps1` を実行する。原因の候補と、必要な場合の管理者用コマンドが表示される（自動では実行しない） |
 | 「プライベート」のネットワークがないと出る | 自宅の Wi-Fi なら、Windows の設定でそのネットワークを「プライベート」にする |
-| ポートが使われている | `start-mock.ps1 -Port 8010` のように変える |
+| ポートが使われている | `-Port 8010` のように付けて起動する |
+| 「バイクが未接続です」のまま | 純正アプリを終了し、ペダルを回す。Ctrl+C を使わずに閉じた直後は、つながるまで 30 秒ほどかかる。だめならバイクの電源を入れ直す |
 | 地図が読み込めない | インターネット接続を確認し、「地図を再読み込み」を押す。配信元が止まっている場合もある |
 | 動きが重い、描画が中断する | 右上の「画質」を下げる |
 | BLE の機器が見つからない | Windows の Bluetooth をオンにし、純正アプリを終了する |

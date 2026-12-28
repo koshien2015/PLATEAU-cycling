@@ -10,7 +10,7 @@ $all | Format-Table IPAddress, Interface, Category -AutoSize | Out-String | Writ
 Write-Host "== ポート $Port"
 $listeners = @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
 if ($listeners.Count -eq 0) {
-    Write-Host '待ち受けているプログラムがありません。先に scripts\start-mock.ps1 -Lan を実行してください。'
+    Write-Host '待ち受けているプログラムがありません。先に scripts\start-ride.ps1 -Lan（模擬なら start-mock.ps1 -Lan）を実行してください。'
 }
 foreach ($l in $listeners) {
     $process = Get-Process -Id $l.OwningProcess -ErrorAction SilentlyContinue

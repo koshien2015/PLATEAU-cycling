@@ -1,0 +1,246 @@
+"""BLE の実機ソース。機器は偽物に差し替える。通知のバイト列は MG03 で記録したもの。"""
+
+import asyncio
+import contextlib
+from types import SimpleNamespace
+
+import pytest
+from bleak.exc import BleakError
+
+from gateway.sensors.ble import CPS, CSC, HRM, IBD, SERVICES, BikeDecoder, BleSource, Found, scan_nearest
+
+# 58rpm・57W、足を止めた直後（速度だけ残る）
+RIDING = bytes.fromhex("6400e405740013003900")
+COASTING = bytes.fromhex("64001201000014000000")
+
+
+def cps(power: int, revs: int, ticks: int) -> bytes:
+    return b"\x20\x00" + power.to_bytes(2, "little", signed=True) + revs.to_bytes(2, "little") + ticks.to_bytes(2, "little")
+
+
+def as_dict(readings):
+    return {r.kind: r.value for r in readings}
+
+
+def test_mg03_indoor_bike_data():
+    d = BikeDecoder()
+    assert as_dict(d.decode(IBD, RIDING, 10.0)) == {"power": 57, "cadence": 58, "speed": pytest.approx(15.08)}
+    assert as_dict(d.decode(IBD, COASTING, 11.0)) == {"power": 0, "cadence": 0, "speed": pytest.approx(2.74)}
+    assert all(r.at == 12.0 for r in d.decode(IBD, RIDING, 12.0))
+
+
+def test_same_value_from_two_services_is_used_once():
+    d = BikeDecoder()
+    d.decode(IBD, RIDING, 10.0)
+    assert d.decode(CPS, cps(99, 1, 0), 10.1) == []
+
+
+def test_bike_with_cycling_power_only():
+    d = BikeDecoder()
+    assert as_dict(d.decode(CPS, cps(80, 10, 0), 0.0)) == {"power": 80}
+    assert as_dict(d.decode(CPS, cps(82, 11, 1024), 1.0)) == {"power": 82, "cadence": 60}
+    # 新しい回転が来ない間は前の値を保ち、しばらく続いたら 0 にする
+    assert as_dict(d.decode(CPS, cps(40, 11, 1024), 2.0)) == {"power": 40}
+    assert as_dict(d.decode(CPS, cps(0, 11, 1024), 4.0)) == {"power": 0, "cadence": 0}
+
+
+def test_cadence_sensor_fills_what_the_bike_does_not_send():
+    d = BikeDecoder()
+    d.decode(CPS, b"\x00\x00\x50\x00", 0.0)
+    d.decode(CSC, b"\x02" + b"\x01\x00\x00\x00", 0.1)
+    assert as_dict(d.decode(CSC, b"\x02" + b"\x02\x00\x00\x04", 1.1)) == {"cadence": 60}
+
+
+def test_broken_data_is_ignored():
+    assert BikeDecoder().decode(IBD, b"\x64", 0.0) == []
+
+
+class FakeClient:
+    """BleakClient の代わり。"""
+
+    def __init__(self, uuids, on_disconnect, fail=False):
+        self.uuids, self.on_disconnect, self.fail = uuids, on_disconnect, fail
+        self.handlers = {}
+        self.closed = False
+
+    async def __aenter__(self):
+        if self.fail:
+            raise BleakError("cannot connect")
+        return self
+
+    async def __aexit__(self, *_):
+        self.closed = True
+
+    def has(self, uuid):
+        return uuid in self.uuids
+
+    async def start_notify(self, uuid, handler):
+        self.handlers[uuid] = handler
+
+
+class World:
+    """周囲にある機器。devices の中身を変えると、次のスキャンに反映される。"""
+
+    def __init__(self, **devices):
+        self.devices = devices  # kind → 通知できる UUID
+        self.clients = []
+        self.fail_next = 0
+        self.scan_steps = 2
+
+    async def scan(self, wanted):
+        """実物と同じく、見つかるまで（または時間切れまで）続ける。wanted は途中で変わる。"""
+        for _ in range(self.scan_steps):
+            await asyncio.sleep(0.005)
+            found = {k: Found(k, f"fake {k}") for k in wanted() if k in self.devices}
+            if found:
+                return found
+        return {}
+
+    def connect(self, device, on_disconnect):
+        fail, self.fail_next = self.fail_next > 0, max(0, self.fail_next - 1)
+        client = FakeClient(self.devices[device], on_disconnect, fail)
+        self.clients.append((device, client))
+        return client
+
+    def client(self, kind):
+        return [c for k, c in self.clients if k == kind][-1]
+
+
+@contextlib.asynccontextmanager
+async def running(world, **options):
+    out = []
+    source = BleSource(scan=world.scan, connect=world.connect, retry_s=0.01, log=lambda _: None, **options)
+    task = asyncio.create_task(source.run(out.append))
+    try:
+        yield source, out
+    finally:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+
+async def until(condition):
+    async with asyncio.timeout(2):
+        while not condition():
+            await asyncio.sleep(0.005)
+
+
+async def test_connects_and_forwards_readings():
+    world = World(bike=[IBD, CPS, CSC])
+    async with running(world) as (source, out):
+        assert source.mode == "ble"
+        await until(lambda: source.bike_state == "connected")
+        assert source.heart_rate_state == "disconnected"  # 心拍計がなくても走れる
+        world.client("bike").handlers[IBD](None, bytearray(RIDING))
+        assert as_dict(out)["power"] == 57
+    assert world.client("bike").closed
+
+
+async def test_heart_rate_is_independent_and_can_join_later():
+    world = World(bike=[IBD])
+    async with running(world) as (source, out):
+        await until(lambda: source.bike_state == "connected")
+        world.devices["heart_rate"] = [HRM]
+        await until(lambda: source.heart_rate_state == "connected")
+        world.client("heart_rate").handlers[HRM](None, bytearray(b"\x00\x70"))
+        assert as_dict(out) == {"heart_rate": 112}
+
+
+async def test_heart_rate_without_skin_contact_is_not_used():
+    world = World(heart_rate=[HRM])
+    async with running(world) as (source, out):
+        await until(lambda: source.heart_rate_state == "connected")
+        world.client("heart_rate").handlers[HRM](None, bytearray(b"\x04\x00"))
+        assert out == []
+
+
+async def test_reconnects_after_disconnect_and_failed_attempts():
+    world = World(bike=[IBD])
+    world.fail_next = 2
+    async with running(world) as (source, out):
+        await until(lambda: source.bike_state == "connected")
+        assert len(world.clients) == 3
+        world.client("bike").on_disconnect()
+        await until(lambda: source.bike_state != "connected")
+        await until(lambda: source.bike_state == "connected")
+        world.client("bike").handlers[IBD](None, bytearray(RIDING))
+        assert as_dict(out)["power"] == 57
+
+
+async def test_silent_connection_is_renewed():
+    world = World(bike=[IBD])
+    async with running(world, silent_s=0.05) as (source, _):
+        await until(lambda: len(world.clients) >= 2 and source.bike_state == "connected")
+        assert world.clients[0][1].closed
+
+
+async def test_bluetooth_off_is_reported_once_and_retried():
+    world, messages, on = World(bike=[IBD]), [], []
+
+    async def scan(wanted):
+        if not on:
+            raise BleakError("off")
+        return await world.scan(wanted)
+
+    source = BleSource(scan=scan, connect=world.connect, retry_s=0.01, log=messages.append)
+    task = asyncio.create_task(source.run(lambda _: None))
+    await asyncio.sleep(0.1)
+    assert sum("Bluetooth" in m for m in messages) == 1
+    on.append(True)
+    await until(lambda: source.bike_state == "connected")
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+
+
+async def test_bike_is_found_again_during_a_long_search_for_heart_rate():
+    world = World(bike=[IBD])
+    async with running(world) as (source, _):
+        await until(lambda: source.bike_state == "connected")
+        world.scan_steps = 10_000  # 心拍計を探し続けている
+        await asyncio.sleep(0.05)
+        world.client("bike").on_disconnect()
+        await until(lambda: len(world.clients) == 2 and source.bike_state == "connected")
+
+
+def fake_scanner(*adverts):
+    """(秒, 規格, 強さ, 名前) の順に広告を流すスキャナー。"""
+
+    class Scanner:
+        def __init__(self, callback):
+            self.callback = callback
+
+        async def __aenter__(self):
+            self.task = asyncio.create_task(self.play())
+
+        async def __aexit__(self, *_):
+            self.task.cancel()
+
+        async def play(self):
+            now = 0.0
+            for at, uuids, rssi, name in adverts:
+                await asyncio.sleep(at - now)
+                now = at
+                device = SimpleNamespace(address=name, name=name)
+                self.callback(device, SimpleNamespace(service_uuids=uuids, rssi=rssi, local_name=name))
+
+    return Scanner
+
+
+BIKE, HEART = [min(SERVICES["bike"])], [min(SERVICES["heart_rate"])]
+
+
+async def test_scan_picks_the_strongest_of_the_wanted_kind():
+    scanner = fake_scanner((0, [], -20, "phone"), (0, HEART, -30, "belt"), (0.01, BIKE, -80, "far"), (0.02, BIKE, -50, "near"))
+    found = await scan_nearest(lambda: {"bike"}, scanner=scanner, limit_s=1, settle_s=0.1)
+    assert {k: f.name for k, f in found.items()} == {"bike": "near"}
+
+
+async def test_scan_ends_soon_after_the_first_match():
+    scanner = fake_scanner((0.05, BIKE, -50, "bike"))
+    async with asyncio.timeout(1):
+        assert await scan_nearest(lambda: {"bike", "heart_rate"}, scanner=scanner, limit_s=30, settle_s=0.05)
+
+
+async def test_scan_gives_up_when_nothing_is_near():
+    assert await scan_nearest(lambda: {"bike"}, scanner=fake_scanner(), limit_s=0.05, settle_s=0.01) == {}
