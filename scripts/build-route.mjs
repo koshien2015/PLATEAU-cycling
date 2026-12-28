@@ -2,6 +2,7 @@
 // 使い方: node scripts/build-route.mjs data/routes/local/<id>.config.json
 // 続けて sample-heights.mjs を実行すると高さが入り、<id>.geojson が完成する。
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { crossRoads } from './cross-roads.mjs'
 import { distanceM } from './route-lib.mjs'
 
 const configPath = process.argv[2]
@@ -12,9 +13,9 @@ if (!configPath?.endsWith('.config.json')) {
 const base = configPath.replace(/\.config\.json$/, '')
 const config = JSON.parse(readFileSync(configPath, 'utf8'))
 
-const osmPath = `${base}.osm.json`
-if (!existsSync(osmPath)) {
-  const data = `[out:json][timeout:25];way(id:${config.wayIds.join(',')});out tags geom;`
+async function loadOsm(path, query) {
+  if (existsSync(path)) return JSON.parse(readFileSync(path, 'utf8')).elements
+  const data = `[out:json][timeout:25];${query}out tags geom;`
   const res = await fetch('https://overpass-api.de/api/interpreter', {
     method: 'POST',
     headers: { 'User-Agent': 'route-builder/0.1' },
@@ -22,9 +23,13 @@ if (!existsSync(osmPath)) {
     signal: AbortSignal.timeout(40_000),
   })
   if (!res.ok) throw new Error(`Overpass API: HTTP ${res.status}`)
-  writeFileSync(osmPath, await res.text())
+  const text = await res.text()
+  const { elements, remark } = JSON.parse(text)
+  if (remark) throw new Error(`Overpass API: ${remark}`)
+  writeFileSync(path, text)
+  return elements
 }
-const ways = JSON.parse(readFileSync(osmPath, 'utf8')).elements
+const ways = await loadOsm(`${base}.osm.json`, `way(id:${config.wayIds.join(',')});`)
 const missing = config.wayIds.filter((id) => !ways.some((w) => w.id === id))
 if (missing.length) throw new Error(`OSM に見つからない way があります: ${missing.length} 件`)
 
@@ -81,11 +86,14 @@ for (let n = end; prev.has(n); n = prev.get(n).from) {
     else bridges.unshift([from, to])
   }
 }
+const around = points.map(([lon, lat]) => `${lat},${lon}`).join(',')
+const nearby = await loadOsm(`${base}.roads.osm.json`, `way(around:60,${around})[highway];`)
+const crossing = crossRoads(points, nearby, bridges)
 writeFileSync(
   `${base}.path.json`,
   JSON.stringify({
     id: config.id, version: config.version, name: config.name,
-    buildingTilesets: config.buildingTilesets, bridges, points,
+    buildingTilesets: config.buildingTilesets, crossRoads: crossing, bridges, points,
   }),
 )
-console.log(`${config.id}: ${Math.round(dist.get(end))}m、橋 ${bridges.length} か所`)
+console.log(`${config.id}: ${Math.round(dist.get(end))}m、橋 ${bridges.length} か所、交差する道 ${crossing.length} 本`)

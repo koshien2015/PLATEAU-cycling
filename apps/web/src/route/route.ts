@@ -7,6 +7,12 @@ export interface RoutePoint {
   s: number
 }
 
+/** コースに交わる道。points は交差点から外へ向かう中心線 */
+export interface CrossRoad {
+  halfM: number
+  points: LonLat[]
+}
+
 export interface Route {
   id: string
   version: number
@@ -15,6 +21,7 @@ export interface Route {
   points: RoutePoint[]
   /** PLATEAU の建物データ。例 "<市区町村コード>-bldg-lod2-texture-2025" */
   buildingTilesets: string[]
+  crossRoads: CrossRoad[]
 }
 
 const RAD = Math.PI / 180
@@ -28,9 +35,21 @@ export function offsetM(a: LonLat, b: LonLat): [east: number, north: number] {
   return [(b.lon - a.lon) * RAD * Math.cos(midLat) * EARTH_M, (b.lat - a.lat) * RAD * EARTH_M]
 }
 
+function loadCrossRoads(raw: unknown): CrossRoad[] {
+  if (raw === undefined) return []
+  const valid = (r: { halfM?: unknown; points?: unknown } | null) =>
+    r && Number.isFinite(r.halfM) && Array.isArray(r.points) && r.points.length >= 2 &&
+    r.points.every((p) => Array.isArray(p) && p.length >= 2 && p.every(Number.isFinite))
+  if (!Array.isArray(raw) || !raw.every(valid)) throw new Error('交差する道のデータが正しくありません')
+  return (raw as { halfM: number; points: [number, number][] }[]).map((r) => ({
+    halfM: r.halfM,
+    points: r.points.map(([lon, lat]) => ({ lon, lat })),
+  }))
+}
+
 export function loadRoute(geojson: unknown): Route {
   const f = geojson as {
-    properties?: Partial<Pick<Route, 'id' | 'version' | 'name' | 'buildingTilesets'>>
+    properties?: Partial<Pick<Route, 'id' | 'version' | 'name' | 'buildingTilesets'>> & { crossRoads?: unknown }
     geometry?: { type?: string; coordinates?: unknown }
   } | null
   const p = f?.properties
@@ -60,6 +79,7 @@ export function loadRoute(geojson: unknown): Route {
     lengthM: points.at(-1)!.s,
     points,
     buildingTilesets: p.buildingTilesets,
+    crossRoads: loadCrossRoads(p.crossRoads),
   }
 }
 

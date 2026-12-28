@@ -1,4 +1,4 @@
-import { offsetM, positionAt, type LonLat, type Route } from '../route/route'
+import { offsetM, positionAt, type CrossRoad, type LonLat, type Route } from '../route/route'
 
 // 道幅はデータがないため仮定値（片側 1 車線の道と、両側の歩道）
 export const CARRIAGEWAY_HALF_M = 3.5
@@ -8,6 +8,7 @@ const ROW_M = 2
 /** 地形の切り抜きを路面より狭くして、すき間を防ぐ */
 const CLIP_INSET_M = 0.15
 const CLIP_ROWS = 30
+const BEND_M = 0.6
 
 export interface RoadVertex extends LonLat {
   h: number
@@ -19,21 +20,40 @@ export interface RoadVertex extends LonLat {
 
 const RAD = Math.PI / 180
 const EARTH_M = 6371008.8
-const moveM = (p: LonLat, east: number, north: number): LonLat => ({
+export const moveM = (p: LonLat, east: number, north: number): LonLat => ({
   lon: p.lon + east / (RAD * Math.cos(p.lat * RAD) * EARTH_M),
   lat: p.lat + north / (RAD * EARTH_M),
 })
 
-/** 横断面を並べた路面。各行は左の端から右の端へ、歩道・縁石・車道・縁石・歩道の順。 */
-export function roadRows(route: Route): RoadVertex[][] {
+/** 交差する道の幅（と余白）の中か。交差点をはさんだ反対側は含めない */
+export function isOverRoad(p: LonLat, roads: CrossRoad[], marginM = 0): boolean {
+  return roads.some(({ halfM, points }) =>
+    points.some((b, i) => {
+      const a = points[i - 1]
+      if (!a) return false
+      const [dx, dy] = offsetM(a, b), [x, y] = offsetM(a, p)
+      const t = (x * dx + y * dy) / (dx * dx + dy * dy)
+      if (t < 0 && i === 1) return false
+      const k = Math.min(1, Math.max(0, t))
+      return Math.hypot(x - dx * k, y - dy * k) < halfM + marginM
+    }),
+  )
+}
+
+/** 横断面を並べた路面。各行は左の端から右の端へ、歩道・縁石・車道・縁石・歩道の順。交差点では歩道を下げる。 */
+export function roadRows(route: Route, roads: CrossRoad[] = []): RoadVertex[][] {
   const columns = [-ROAD_HALF_M, -CARRIAGEWAY_HALF_M, -CARRIAGEWAY_HALF_M, 0, CARRIAGEWAY_HALF_M, CARRIAGEWAY_HALF_M, ROAD_HALF_M]
   const raised = [0, 1, 5, 6]
   return crossSections(route, (p, s, right) => {
     const room = { left: roomBeside(route, s, right, -1), right: roomBeside(route, s, right, 1) }
+    const open = [-1, 1].map((side) => {
+      const x = side * (CARRIAGEWAY_HALF_M + ROAD_HALF_M) / 2
+      return isOverRoad(moveM(p, right[0] * x, right[1] * x), roads, ROW_M)
+    })
     return columns.map((column, j) => {
       const x = Math.max(-room.left, Math.min(room.right, column))
       // 角の内側では歩道を車道の高さまで下げ、縁石が途切れて見えないようにする
-      const kerb = raised.includes(j) && (j < 3 ? room.left : room.right) === ROAD_HALF_M ? KERB_M : 0
+      const kerb = raised.includes(j) && !open[j < 3 ? 0 : 1] && (j < 3 ? room.left : room.right) === ROAD_HALF_M ? KERB_M : 0
       return { ...moveM(p, right[0] * x, right[1] * x), h: p.h + kerb, x, s }
     })
   })
@@ -64,7 +84,10 @@ function roomBeside(route: Route, s: number, right: [number, number], side: -1 |
   const here = positionAt(route, s)
   const nearby: [number, number][] = []
   for (let d = -20; d <= 20; d += 0.5) {
-    if (s + d >= 0 && s + d <= route.lengthM) nearby.push(offsetM(here, positionAt(route, s + d)))
+    if (s + d < 0 || s + d > route.lengthM) continue
+    const p = offsetM(here, positionAt(route, s + d))
+    // 道がこちら側へ曲がっているときだけ詰める。角のすぐそばでは、外側にもわずかにずれる
+    if ((p[0] * right[0] + p[1] * right[1]) * side > BEND_M) nearby.push(p)
   }
   const fits = (w: number) =>
     nearby.every(([e, n]) => Math.hypot(e - right[0] * w * side, n - right[1] * w * side) >= w - 0.02)
@@ -81,14 +104,18 @@ function roomBeside(route: Route, s: number, right: [number, number], side: -1 |
 /** 曲がり角の内側で幅を詰めた縁。道の外との境ではなく、同じ道どうしの継ぎ目 */
 const isSeam = (edge: RoadVertex) => Math.abs(edge.x) < ROAD_HALF_M - 0.01
 
-type EdgeHeights = (number | undefined)[]
+export type EdgeHeights = (number | undefined)[]
 
 /** 路面の縁と地形の段差をふさぐ壁。[左, 右]、各行は [下, 上]。地形の高さが不明なら浅い壁にする。 */
-export function roadWalls(rows: RoadVertex[][], terrain: { left: EdgeHeights; right: EdgeHeights }): [RoadVertex[][], RoadVertex[][]] {
+export function roadWalls(
+  rows: RoadVertex[][],
+  terrain: { left: EdgeHeights; right: EdgeHeights },
+  roads: CrossRoad[] = [],
+): [RoadVertex[][], RoadVertex[][]] {
   const wall = (edge: (row: RoadVertex[]) => RoadVertex, heights: EdgeHeights, x: number) =>
     rows.map((row, i) => {
       const v = edge(row)
-      if (isSeam(v)) return [{ ...v, h: v.h - 2, x }, { ...v, h: v.h - 0.5, x }]
+      if (isSeam(v) || isOverRoad(v, roads)) return [{ ...v, h: v.h - 2, x }, { ...v, h: v.h - 0.5, x }]
       const ground = heights[i] ?? v.h
       return [
         { ...v, h: Math.min(v.h, ground) - 2, x },

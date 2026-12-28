@@ -7,12 +7,12 @@ function random(seed) {
   return () => (a = (a * 16807) % 2147483647) / 2147483647
 }
 
-/** corners は [東 m, 北 m, 高さ m]。道の両側に、道と重ならない建物を並べる。x, y は中心。 */
-export function layoutBuildings(corners) {
+/** corners は [東 m, 北 m, 高さ m]。道の両側に、道と重ならない建物を並べる。x, y は中心。crossings は交差する道の [始点, 終点]。 */
+export function layoutBuildings(corners, crossings = []) {
   const next = random(20261228)
   const legs = corners.slice(1).map((b, i) => [corners[i], b])
   const clear = (b) =>
-    legs.every(([p, q]) => {
+    [...legs, ...crossings].every(([p, q]) => {
       for (let t = 0; t <= 1; t += 0.01) {
         const dx = Math.max(0, Math.abs(p[0] + (q[0] - p[0]) * t - b.x) - b.w / 2)
         const dy = Math.max(0, Math.abs(p[1] + (q[1] - p[1]) * t - b.y) - b.d / 2)

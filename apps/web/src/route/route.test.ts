@@ -9,6 +9,16 @@ const local = existsSync(join(dir, 'local'))
   ? readdirSync(join(dir, 'local')).filter((f) => f.endsWith('.geojson')).map((f) => `local/${f}`)
   : []
 
+test('交差する道は省略でき、あれば座標の列として読む', () => {
+  const coords = [[140, 36], [140, 36.001]]
+  expect(line(coords).crossRoads).toEqual([])
+  const points = [[140, 36.0005], [140.0004, 36.0005]]
+  expect(line(coords, { crossRoads: [{ halfM: 3, points }] }).crossRoads).toEqual([
+    { halfM: 3, points: points.map(([lon, lat]) => ({ lon, lat })) },
+  ])
+  expect(() => line(coords, { crossRoads: [{ halfM: 3, points: [[140, 36]] }] })).toThrow('交差する道')
+})
+
 const line = (coords: number[][], props: object = {}) =>
   loadRoute({
     type: 'Feature',

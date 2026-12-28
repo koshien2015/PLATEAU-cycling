@@ -123,3 +123,10 @@ test('曲がり角でも、路面と下敷きを合わせるとすき間がな�
   const top = roadRows(route), base = roadBase(route)
   base.forEach((row, i) => row.forEach((v) => expect(v.h).toBeLessThan(top[i]![3]!.h)))
 })
+test.each([60, 60.7, 61.3, 62])('角が横断面の間（%s m）にあっても、曲がり角の外側の幅は変わらない', (corner) => {
+  for (const [end, outer] of [[[60, corner + 10, 40], 0], [[-60, corner - 10, 40], 6]] as [[number, number, number], number][]) {
+    for (const row of roadRows(routeOf([0, 0, 40], [0, corner, 40], end))) {
+      expect(Math.abs(row[outer]!.x), `s=${row[0]!.s}`).toBeCloseTo(ROAD_HALF_M)
+    }
+  }
+})

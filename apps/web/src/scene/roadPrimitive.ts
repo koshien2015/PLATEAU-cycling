@@ -18,7 +18,8 @@ import {
   type TerrainProvider,
 } from 'cesium'
 import type { LonLat, Route } from '../route/route'
-import { CARRIAGEWAY_HALF_M, ROAD_HALF_M, clipOutlines, roadBase, roadRows, roadWalls, type RoadVertex } from './road'
+import { X_STRIDE, crossOutline, crossWalls, layoutCross, levelCross } from './crossRoad'
+import { CARRIAGEWAY_HALF_M, ROAD_HALF_M, clipOutlines, roadBase, roadRows, roadWalls, type EdgeHeights, type RoadVertex } from './road'
 
 // 路面の模様。st は (中心線からの距離, 始点からの距離)、単位は m。
 // 細かい模様は遠くで平均の色へ寄せ、ちらつきを防ぐ。
@@ -27,14 +28,33 @@ const SOURCE = `
   float roadBand(float v, float from, float to, float blur) {
     return smoothstep(from - blur, from + blur, v) * (1.0 - smoothstep(to - blur, to + blur, v));
   }
+  // 交差する道：車道の線、横断歩道、停止線（左側通行で、交差点へ向かう車の側）
+  vec3 crossRoad(vec3 color, float x, float s, float half_, float bx, float bs) {
+    float side = abs(x), far = clamp(bs * 0.2, 0.0, 1.0), line = 0.0;
+    if (half_ > 2.4) {
+      line = roadBand(side, half_ - 0.40, half_ - 0.28, bx) * step(3.4, s);
+      float stripe = mix(roadBand(mod(x + half_, 0.9), 0.2, 0.65, bx), 0.5, clamp(bx * 2.0, 0.0, 1.0));
+      line = max(line, stripe * roadBand(s, 0.6, 2.8, bs) * step(side, half_ - 0.3));
+    }
+    if (half_ > 2.9) {
+      line = max(line, roadBand(side, -1.0, 0.07, bx) * step(4.4, s) * mix(roadBand(mod(s, 10.0), 0.0, 5.0, bs), 0.5, far));
+      line = max(line, roadBand(s, 4.0, 4.4, bs) * step(0.0, x) * step(side, half_ - 0.4));
+    }
+    return mix(color, vec3(0.88, 0.88, 0.85), line * 0.92);
+  }
   czm_material czm_getMaterial(czm_materialInput materialInput) {
     czm_material material = czm_getDefaultMaterial(materialInput);
-    float x = materialInput.st.s, s = materialInput.st.t, side = abs(x);
-    float bx = max(fwidth(x), 0.004), bs = max(fwidth(s), 0.004);
+    float kind = floor(materialInput.st.s / STRIDE + 0.5);
+    float x = materialInput.st.s - kind * STRIDE, s = materialInput.st.t, side = abs(x);
+    float bx = max(fwidth(materialInput.st.s), 0.004), bs = max(fwidth(s), 0.004);
     float grain = roadRandom(floor(vec2(x + 20.0, s) * 25.0)) - 0.5;
     grain *= 1.0 - clamp(max(bx, bs) * 12.0, 0.0, 1.0);
 
     vec3 color = vec3(0.37, 0.38, 0.40) + grain * 0.07;
+    if (kind > 0.5) {
+      material.diffuse = crossRoad(color, x, s, kind * 0.5, bx, bs);
+      return material;
+    }
     float edge = roadBand(side, HALF - 0.50, HALF - 0.36, bx);
     float dash = roadBand(side, -1.0, 0.07, bx) * mix(roadBand(mod(s, 10.0), 0.0, 5.0, bs), 0.5, clamp(bs * 0.2, 0.0, 1.0));
     color = mix(color, vec3(0.88, 0.88, 0.85), max(edge, dash) * 0.92);
@@ -52,6 +72,7 @@ const SOURCE = `
   }`
   .replaceAll('HALF', CARRIAGEWAY_HALF_M.toFixed(2))
   .replaceAll('EDGE', ROAD_HALF_M.toFixed(2))
+  .replaceAll('STRIDE', X_STRIDE.toFixed(1))
 
 function instance(rows: RoadVertex[][]): GeometryInstance {
   const width = rows[0]!.length
@@ -91,16 +112,28 @@ export interface Road {
 }
 
 export async function createRoad(route: Route, terrain: TerrainProvider): Promise<Road> {
-  const rows = roadRows(route)
-  const heights = async (edge: (row: RoadVertex[]) => LonLat) => {
+  const crossings = route.crossRoads.flatMap((road) => {
+    const rows = layoutCross(route, road)
+    return rows ? [{ road, rows }] : []
+  })
+  const roads = crossings.map((c) => c.road)
+  const rows = roadRows(route, roads)
+  const heights = async (rows: RoadVertex[][], edge: (row: RoadVertex[]) => LonLat): Promise<EdgeHeights> => {
     const points = rows.map((row) => Cartographic.fromDegrees(edge(row).lon, edge(row).lat, Number.NaN))
     await sampleTerrainMostDetailed(terrain, points)
     return points.map((p) => (Number.isFinite(p.height) ? p.height : undefined))
   }
-  const [left, right] = await Promise.all([heights((r) => r[0]!), heights((r) => r.at(-1)!)])
+  const [left, right] = await Promise.all([heights(rows, (r) => r[0]!), heights(rows, (r) => r.at(-1)!)])
+  const crossed = await Promise.all(
+    crossings.map(async (c) => {
+      const [l, center, r] = await Promise.all([0, 1, 2].map((j) => heights(c.rows, (row) => row[j]!)))
+      const level = levelCross(c.rows, center!)
+      return { surface: level, walls: crossWalls(c.road, roads, level, { left: l!, right: r! }) }
+    }),
+  )
   return {
     primitive: new Primitive({
-      geometryInstances: [rows, roadBase(route), ...roadWalls(rows, { left, right })].map(instance),
+      geometryInstances: [rows, roadBase(route), ...roadWalls(rows, { left, right }, roads), ...crossed.flatMap((c) => [c.surface, ...c.walls])].map(instance),
       appearance: new MaterialAppearance({
         flat: true,
         translucent: false,
@@ -113,7 +146,7 @@ export async function createRoad(route: Route, terrain: TerrainProvider): Promis
       compressVertices: false,
     }),
     clipping: new ClippingPolygonCollection({
-      polygons: clipOutlines(rows).map(
+      polygons: [...clipOutlines(rows), ...crossed.map((c) => crossOutline(c.surface))].map(
         (outline) => new ClippingPolygon({ positions: outline.map((p) => Cartesian3.fromDegrees(p.lon, p.lat)) }),
       ),
     }),
