@@ -103,7 +103,7 @@
    powershell -ExecutionPolicy Bypass -File scripts\start-mock.ps1 -Lan
    ```
 
-2. iPad の Safari で、表示された「開く URL」を開く。「開始」が押せるようになるまで待つ。
+2. iPad のカメラで、表示された QR コードを読み取って Safari で開く。「開始」が押せるようになるまで待つ。
 3. 次を順に確認する。
 
 | 操作 | 想定 | 結果 |

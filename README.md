@@ -42,10 +42,10 @@ powershell -ExecutionPolicy Bypass -File scripts\start-mock.ps1 -Lan
 ```
 
 1. Windows Firewall の確認が出たら、「プライベート ネットワーク」だけを許可するか判断します。
-2. iPad（iPadOS 16.4 以降）を PC と同じ Wi-Fi につなぎ、横画面の Safari で表示された URL を開きます。
+2. iPad（iPadOS 16.4 以降）を PC と同じ Wi-Fi につなぎ、カメラで PowerShell の QR コードを読み取って Safari で開きます。コードの入力は不要です。横画面で使います。
 3. 走行中に画面が消えないよう、iPad の「設定 → 画面表示と明るさ → 自動ロック」を長めにします。
 
-接続コードは起動のたびに変わります。途中で PC 側を起動し直したときは、新しいコードを画面に入力すると続きから走れます。
+接続コードは起動のたびに変わります。途中で PC 側を起動し直したときは、新しいコードを画面に入力すると続きから走れます（QR コードを読み直すと最初からになります）。
 
 ## 実機のバイクで走る
 
@@ -56,7 +56,7 @@ powershell -ExecutionPolicy Bypass -File scripts\start-mock.ps1 -Lan
    powershell -ExecutionPolicy Bypass -File scripts\start-ride.ps1 -Lan
    ```
 
-3. PowerShell に「バイク: 接続しました」と出たら、iPad で URL を開いて「開始」を押します。
+3. iPad のカメラで QR コードを読み取り、画面を開きます。PowerShell に「バイク: 接続しました」と出たら「開始」を押します。
 
 切れても自動でつなぎ直します。心拍計は任意で、見つかれば自動でつながります。PC は値を受け取るだけで、バイクの負荷は変えません。確認できているバイクは MG03 だけです。
 

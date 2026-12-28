@@ -31,7 +31,7 @@ function Start-Gateway {
             exit 1
         }
         $options += @('--lan', $private[0].IPAddress)
-        Write-Host '下の URL を、同じ Wi-Fi につないだ iPad の Safari で開いてください。'
+        Write-Host '同じ Wi-Fi につないだ iPad で、下の QR コードか URL を開いてください。'
         Write-Host 'Windows Firewall の確認が出たら、「プライベート ネットワーク」だけを許可するか判断してください。'
     }
     & uv run --no-sync --directory $gateway python -m gateway.server @options

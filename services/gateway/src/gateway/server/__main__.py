@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from dataclasses import dataclass
 from ipaddress import AddressValueError, IPv4Address, IPv4Network
@@ -13,6 +14,7 @@ import uvicorn
 from ..sensors.ble import BleSource
 from ..sensors.mock import MockSource
 from .app import create_app
+from .qr import qr_text
 from .security import new_code
 
 WEB_DIST = Path(__file__).parents[5] / "apps" / "web" / "dist"
@@ -24,6 +26,7 @@ class Config:
     source: str
     host: str
     port: int
+    lan: bool
     origins: set[str]
     dev: bool
 
@@ -49,7 +52,7 @@ def build_config(argv: list[str] | None = None) -> Config:
     origins = {f"http://{h}:{a.port}" for h in hosts}
     if a.dev_origin:
         origins.add(a.dev_origin.rstrip("/"))
-    return Config(a.source, hosts[0], a.port, origins, bool(a.dev_origin))
+    return Config(a.source, hosts[0], a.port, bool(a.lan), origins, bool(a.dev_origin))
 
 
 def main() -> int:
@@ -66,8 +69,13 @@ def main() -> int:
         print("モード: 実機（BLE）。純正アプリを終了し、ペダルを回してバイクを起こしてください")
     else:
         print("モード: MOCK（模擬センサー。実機ではありません）")
+    url = f"http://{config.host}:{config.port}/?code={code}"
+    if config.lan and sys.stdout.isatty():
+        os.system("")  # 古いコンソールで色の指定を有効にする
+        print("iPad のカメラで読み取ると、画面が開きます（コードの入力は不要です）")
+        print(qr_text(url, compact="WT_SESSION" in os.environ))
     print(f"接続コード: {code}")
-    print(f"開く URL: http://{config.host}:{config.port}/?code={code}", flush=True)
+    print(f"開く URL: {url}", flush=True)
     # アクセスログには接続コード付きの URL が残るため出さない
     uvicorn.run(app, host=config.host, port=config.port, access_log=False, log_level="warning", ws_max_size=1024)
     return 0

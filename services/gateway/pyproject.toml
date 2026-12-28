@@ -8,6 +8,7 @@ dependencies = [
   "anyio",
   "fastapi",
   "uvicorn[standard]",
+  "segno>=1.6,<2",
 ]
 
 [dependency-groups]
