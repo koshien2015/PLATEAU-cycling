@@ -1,7 +1,7 @@
 import { loadRoute, type Route } from './route'
 
 const files = import.meta.glob<string>(
-  ['../../../../data/routes/sample.geojson', '../../../../data/routes/local/*.geojson'],
+  ['../../../../data/routes/sample*.geojson', '../../../../data/routes/local/*.geojson'],
   { query: '?raw', import: 'default', eager: true },
 )
 
@@ -11,6 +11,7 @@ export function availableRoutes(search = location.search): Route[] {
   const wanted = new URLSearchParams(search).get('route')
   if (wanted) return all.filter((r) => r.id === wanted)
   // 空中回廊を先に並べ、最初に開くコースにする
-  const real = all.filter((r) => r.id !== 'sample').sort((a, b) => Number(b.kind === 'sky') - Number(a.kind === 'sky'))
+  all.sort((a, b) => Number(b.kind === 'sky') - Number(a.kind === 'sky'))
+  const real = all.filter((r) => !r.id.startsWith('sample'))
   return real.length ? real : all
 }

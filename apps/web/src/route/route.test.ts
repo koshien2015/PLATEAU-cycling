@@ -26,7 +26,7 @@ const line = (coords: number[][], props: object = {}) =>
     geometry: { type: 'LineString', coordinates: coords.map(([lon, lat, h = 0]) => [lon, lat, h]) },
   })
 
-describe.each(['sample.geojson', ...local])('%s', (file) => {
+describe.each(['sample.geojson', 'sample-sky.geojson', ...local])('%s', (file) => {
   const route = read(file)
 
   test('間隔・高さ・勾配が妥当', () => {

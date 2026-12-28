@@ -1,0 +1,146 @@
+import { useMemo } from 'react'
+import { RIVALS } from '../ride/race'
+import type { Route } from '../route/route'
+import { RIVAL, WEIGHT, parseRival, parseWeight } from './Controls'
+import { courseStats } from './events'
+import { Profile } from './Profile'
+import { wakeLockSupported } from './useWakeLock'
+
+interface Props {
+  routes: Route[]
+  route: Route
+  onRoute: (id: string) => void
+  racing: boolean
+  onRacing: (racing: boolean) => void
+  laps: number
+  onLaps: (laps: number) => void
+  weight: string
+  onWeight: (text: string) => void
+  rival: string
+  onRival: (text: string) => void
+  canRide: boolean
+  onStart: () => void
+}
+
+const RIVAL_STEP_W = 5
+
+export function StartScreen(p: Props) {
+  const { route } = p
+  const sky = route.kind === 'sky'
+  const race = sky && p.racing
+  const stats = useMemo(() => courseStats(route), [route])
+  const rivalW = parseRival(p.rival)
+  const weightOk = parseWeight(p.weight) !== null
+  const nudge = (by: number) =>
+    p.onRival(String(Math.min(RIVAL.max, Math.max(RIVAL.min, (rivalW ?? RIVAL.initial) + by))))
+  const choice = (label: string, on: boolean, pick: () => void, id: string) => (
+    <button key={id} type="button" aria-pressed={on} onClick={pick} data-testid={id}>{label}</button>
+  )
+
+  return (
+    <div className="start">
+      <section className="course">
+        <h1>{route.name}</h1>
+        <ul className="stats">
+          <li><b>{((route.lengthM * (sky ? p.laps : 1)) / 1000).toFixed(1)}</b> km</li>
+          {sky && <li><b>{Math.round(stats.climbM * p.laps)}</b> m 上る</li>}
+          {sky && <li><b>{(stats.steepest * 100).toFixed(1)}</b> % 最大勾配</li>}
+        </ul>
+        {sky && (
+          <>
+            <Profile route={route} distanceM={null} />
+            <p className="legend"><i className="up" />上り<i className="down" />下り<i />平ら</p>
+          </>
+        )}
+        {race && (
+          <ul className="lineup" aria-label="対戦相手（コンピューター）">
+            {RIVALS.map((r) => (
+              <li key={r.name} style={{ borderColor: r.color }}>
+                <b>{r.name}</b>
+                {r.trait}
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="note">
+          {sky
+            ? '空中回廊は架空の道で、実際にはありません。建物の形は PLATEAU のデータで、窓と外壁の色は演出です。'
+            : '建物の形は PLATEAU のデータです。窓と外壁の色、路面や白線、木と街灯は演出です。'}
+          {race && ' 相手はコンピューターが動かす架空の選手です。'}
+        </p>
+      </section>
+
+      <section className="setup">
+        {p.routes.length > 1 && (
+          <label>
+            コース
+            <select value={route.id} onChange={(e) => p.onRoute(e.target.value)}>
+              {p.routes.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+            </select>
+          </label>
+        )}
+        {sky && (
+          <div role="group" aria-label="走り方">
+            <span>走り方</span>
+            <div className="choices">
+              {choice('レース', p.racing, () => p.onRacing(true), 'style-race')}
+              {choice('1 人で走る', !p.racing, () => p.onRacing(false), 'style-solo')}
+            </div>
+          </div>
+        )}
+        {sky && (
+          <div role="group" aria-label="周回">
+            <span>周回</span>
+            <div className="choices">
+              {[1, 2, 3].map((n) => choice(`${n} 周`, p.laps === n, () => p.onLaps(n), `laps-${n}`))}
+            </div>
+          </div>
+        )}
+        <div className="fields">
+          {race && (
+            <div>
+              <label htmlFor="rival">相手の強さ (W)</label>
+              <div className="stepper">
+                <button type="button" aria-label="弱くする" onClick={() => nudge(-RIVAL_STEP_W)}>−</button>
+                <input
+                  id="rival" type="number" inputMode="numeric" min={RIVAL.min} max={RIVAL.max}
+                  value={p.rival} data-testid="rival" onChange={(e) => p.onRival(e.target.value)}
+                />
+                <button type="button" aria-label="強くする" onClick={() => nudge(RIVAL_STEP_W)}>＋</button>
+              </div>
+            </div>
+          )}
+          <label>
+            体重 (kg)
+            <input
+              type="number" inputMode="decimal" min={WEIGHT.min} max={WEIGHT.max}
+              value={p.weight} data-testid="weight" onChange={(e) => p.onWeight(e.target.value)}
+            />
+          </label>
+        </div>
+        {race && (
+          <p className={rivalW === null ? 'error' : 'note'}>
+            {rivalW === null
+              ? `相手の強さは ${RIVAL.min}〜${RIVAL.max} の数字で入れてください。`
+              : '自分の平均パワーと同じくらいで競り合いになります。完走すると、次は今回の平均に合わせます。'}
+          </p>
+        )}
+        <p className={weightOk ? 'note' : 'error'}>
+          {weightOk
+            ? '体重は速度の計算だけに使い、この端末の外へは送りません。'
+            : `体重は ${WEIGHT.min}〜${WEIGHT.max} の数字で入れてください。`}
+        </p>
+        {!wakeLockSupported() && (
+          <p className="note">走行中に画面が消えないよう、iPad の「設定 → 画面表示と明るさ → 自動ロック」を長めにしてください。</p>
+        )}
+        <button
+          type="button" className="primary go" data-testid="start"
+          disabled={!p.canRide || !weightOk || (race && rivalW === null)} onClick={p.onStart}
+        >
+          {race ? 'レース開始' : '走り出す'}
+        </button>
+        <p className="note">負荷はバイク本体で調整してください。</p>
+      </section>
+    </div>
+  )
+}

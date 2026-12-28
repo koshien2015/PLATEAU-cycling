@@ -22,7 +22,7 @@ const COAST_BRAKE = 0.36
 const LOST_BRAKE = 1
 const STOP_BELOW_MPS = 0.15
 /** これを超える間隔は、スリープやタブ切替からの復帰とみなして進めない */
-const MAX_GAP_S = 1
+export const MAX_GAP_S = 1
 const MAX_STEP_S = 0.25
 
 export type RidePhase = 'idle' | 'riding' | 'paused' | 'finished' | 'ended'
@@ -45,8 +45,8 @@ export const initialRide: RideState = {
 }
 
 /** 進むのを妨げる力 (N)。下りでは負になる */
-const resistance = (mps: number, massKg: number, grade: number) =>
-  massKg * GRAVITY * (ROLLING + grade * SLOPE_FEEL) + AIR * mps * mps
+const resistance = (mps: number, massKg: number, grade: number, air = 1) =>
+  massKg * GRAVITY * (ROLLING + grade * SLOPE_FEEL) + AIR * air * mps * mps
 
 /** 同じパワーと坂が続いたときに落ち着く速さ */
 export function steadySpeedKph(powerW: number, riderKg: number, grade: number): number {
@@ -87,9 +87,11 @@ export interface RideInput {
   /** 坂の傾き。0.03 は 3% の上り */
   grade: number
   riderKg: number
+  /** 空気抵抗の割合。人の後ろにつくと 1 より小さくなる */
+  air?: number
 }
 
-export function stepRide(s: RideState, { dtS, powerW, routeLengthM, grade, riderKg }: RideInput): RideState {
+export function stepRide(s: RideState, { dtS, powerW, routeLengthM, grade, riderKg, air = 1 }: RideInput): RideState {
   if (s.phase !== 'riding' || !(dtS > 0) || dtS > MAX_GAP_S) return s
   const dt = Math.min(dtS, MAX_STEP_S)
 
@@ -101,7 +103,7 @@ export function stepRide(s: RideState, { dtS, powerW, routeLengthM, grade, rider
   // 1% より急な下りでは、こがなくても転がる
   const coast = pedaling ? 0 : COAST_BRAKE * Math.min(1, Math.max(0, 1 + grade / 0.01))
   const brake = powerW === null ? LOST_BRAKE : coast
-  let mps = before + ((drive - resistance(before, mass, grade)) / mass - brake) * dt
+  let mps = before + ((drive - resistance(before, mass, grade, air)) / mass - brake) * dt
   mps = Math.min(MAX_MPS, Math.max(0, mps))
   if (!pedaling && mps < STOP_BELOW_MPS && (powerW === null || grade > -0.01)) mps = 0
   const speedKph = mps * 3.6

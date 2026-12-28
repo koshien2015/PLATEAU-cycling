@@ -259,3 +259,51 @@ test('ゴールまで走る', async ({ page, gateway }) => {
   await expect(id(page, 'result')).toContainText('ゴール', { timeout: 230_000 })
   await expect(id(page, 'result')).toContainText('1.19')
 })
+
+test.describe('CPU とのレース', () => {
+  const open = async (page: Page, gateway: Gateway) => {
+    await page.goto(gateway.url.replace('route=sample&', 'route=sample-sky&'))
+    await expect(id(page, 'start')).toBeEnabled()
+  }
+
+  test('カウントダウンのあと 6 人で走り、ボタンは 44px 以上', async ({ page, gateway }) => {
+    await open(page, gateway)
+    await expect(page.getByText('コンピューターが動かす架空の選手')).toBeVisible()
+    for (const el of await page.locator('button:visible, select:visible, input:visible').all()) {
+      const box = (await el.boundingBox())!
+      expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44)
+    }
+    await id(page, 'start').click()
+    await expect(id(page, 'countdown')).toBeVisible()
+    await page.getByRole('button', { name: 'やめる' }).click()
+    await expect(id(page, 'start')).toBeVisible()
+
+    await id(page, 'start').click()
+    await expect(id(page, 'race')).toContainText('/ 6 人')
+    await moved(page, 0)
+    await id(page, 'viewpoint').click()
+    await expect(id(page, 'viewpoint')).toContainText('自分の目')
+    await id(page, 'pause').click()
+    const paused = await id(page, 'race').textContent()
+    await page.waitForTimeout(1500)
+    expect(await id(page, 'race').textContent()).toBe(paused)
+  })
+
+  test('ゴールすると順位表が出て変わらず、もう一度走れる', async ({ page, gateway }) => {
+    test.setTimeout(150_000)
+    await open(page, gateway)
+    await gateway.mock(page, { powerW: 300 })
+    await id(page, 'start').click()
+    await expect(id(page, 'result')).toContainText('ゴール', { timeout: 110_000 })
+    await expect(id(page, 'results').locator('tr')).toHaveCount(6)
+    await expect(id(page, 'results')).toContainText('CPU クライマー')
+    const results = await id(page, 'results').textContent()
+    await page.waitForTimeout(1500)
+    expect(await id(page, 'results').textContent()).toBe(results)
+    // 次の相手の強さは今回の平均に合わせる
+    await page.getByRole('button', { name: '最初に戻る' }).click()
+    expect(Math.abs(Number(await id(page, 'rival').inputValue()) - 300)).toBeLessThan(30)
+    await id(page, 'start').click()
+    await expect(id(page, 'race')).toBeVisible()
+  })
+})

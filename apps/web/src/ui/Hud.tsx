@@ -1,12 +1,13 @@
-import { useMemo } from 'react'
+import type { Standing } from '../ride/race'
 import type { RideState } from '../ride/ride'
-import { gradeAt, positionAt, type Route } from '../route/route'
+import { gradeAt, type Route } from '../route/route'
 import type { TelemetryView } from '../telemetry/client'
 import { formatKm, formatTime } from './format'
+import { Profile } from './Profile'
 
-function Metric(p: { id: string; label: string; value: string; unit?: string }) {
+function Metric(p: { id: string; label: string; value: string; unit?: string; className?: string }) {
   return (
-    <div className="metric">
+    <div className={`metric ${p.className ?? ''}`}>
       <span className="metric-label">{p.label}</span>
       <span className="metric-value" data-testid={p.id}>
         {p.value}
@@ -18,43 +19,49 @@ function Metric(p: { id: string; label: string; value: string; unit?: string }) 
 
 const whole = (v: number | null) => (v === null ? '—' : String(Math.round(v)))
 
-const PROFILE_POINTS = 200
-
-/** 1 周の起伏と、いまいる場所 */
-function Profile({ route, distanceM }: { route: Route; distanceM: number }) {
-  const { shape, y } = useMemo(() => {
-    const heights = Array.from({ length: PROFILE_POINTS + 1 }, (_, i) =>
-      positionAt(route, Math.min((route.lengthM * i) / PROFILE_POINTS, route.lengthM - 0.01)).h)
-    const [low, high] = [Math.min(...heights), Math.max(...heights)]
-    const y = (h: number) => 34 - (30 * (h - low)) / Math.max(1, high - low)
-    return { y, shape: `M0,40 ${heights.map((h, i) => `L${(i * 1000) / PROFILE_POINTS},${y(h).toFixed(1)}`).join(' ')} L1000,40 Z` }
-  }, [route])
-  const at = ((distanceM % route.lengthM) / route.lengthM) * 100
-  return (
-    <div className="profile" aria-hidden>
-      <svg viewBox="0 0 1000 40" preserveAspectRatio="none"><path d={shape} /></svg>
-      <i style={{ left: `${at}%`, top: `${(y(positionAt(route, distanceM).h) / 40) * 100}%` }} />
-    </div>
-  )
+interface Props {
+  ride: RideState
+  view: TelemetryView
+  route: Route
+  laps: number
+  rivals: Standing[]
+  /** 相手の強さ。1 人で走るときは null */
+  rivalW: number | null
 }
 
-export function Hud(p: { ride: RideState; view: TelemetryView; route: Route; laps: number }) {
-  const { ride, view, route, laps } = p
+export function Hud({ ride, view, route, laps, rivals, rivalW }: Props) {
   const progress = (ride.distanceM / (route.lengthM * laps)) * 100
   const sky = route.kind === 'sky'
   const lap = Math.min(laps, Math.floor(ride.distanceM / route.lengthM) + 1)
+  const grade = gradeAt(route, ride.distanceM) * 100
+  const power = view.powerW ?? 0
   return (
     <section className="hud" aria-label="走行情報">
       <div className="metrics">
-        <Metric id="power" label={view.latest?.mode === 'mock' ? '模擬パワー' : '実測パワー'} value={whole(view.powerW)} unit="W" />
-        <Metric id="speed" label="バーチャル速度" value={ride.speedKph.toFixed(1)} unit="km/h" />
-        {sky && <Metric id="grade" label="勾配" value={(gradeAt(route, ride.distanceM) * 100).toFixed(1).replace(/^-(0\.0)$/, '$1')} unit="%" />}
+        <div className="power" data-strong={rivalW !== null && power >= rivalW}>
+          <Metric id="power" className="big" label={view.latest?.mode === 'mock' ? '模擬パワー' : '実測パワー'} value={whole(view.powerW)} unit="W" />
+          {rivalW !== null && (
+            <div className="effort" title="目盛りは相手の強さ">
+              <div style={{ width: `${Math.min(100, (power / rivalW) * 50)}%` }} />
+            </div>
+          )}
+        </div>
+        <Metric id="speed" className="big" label="バーチャル速度" value={ride.speedKph.toFixed(1)} unit="km/h" />
+        {sky && (
+          <Metric
+            id="grade"
+            className={grade > 1.2 ? 'climb' : grade < -1.2 ? 'descent' : ''}
+            label={grade > 1.2 ? '上り ▲' : grade < -1.2 ? '下り ▼' : '勾配'}
+            value={grade.toFixed(1).replace(/^-(0\.0)$/, '$1')}
+            unit="%"
+          />
+        )}
         <Metric id="heart-rate" label="心拍" value={whole(view.heartRateBpm)} unit="bpm" />
         <Metric id="cadence" label="ケイデンス" value={whole(view.cadenceRpm)} unit="rpm" />
-        <Metric id="distance" label={laps > 1 ? `走行距離（${lap} / ${laps} 周）` : '走行距離'} value={formatKm(ride.distanceM)} unit="km" />
+        <Metric id="distance" label={laps > 1 ? `距離（${lap}/${laps} 周）` : '走行距離'} value={formatKm(ride.distanceM)} unit="km" />
         <Metric id="time" label="経過時間" value={formatTime(ride.rideTimeS)} />
       </div>
-      {sky && <Profile route={route} distanceM={ride.distanceM} />}
+      {sky && <Profile route={route} distanceM={ride.distanceM} rivals={rivals} />}
       <div
         className="progress"
         role="progressbar"
