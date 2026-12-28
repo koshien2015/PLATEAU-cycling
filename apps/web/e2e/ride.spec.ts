@@ -9,6 +9,11 @@ async function startRide(page: Page, gateway: Gateway) {
   await expect(id(page, 'start')).toBeEnabled()
   await id(page, 'start').click()
 }
+const setVisibility = (page: Page, state: string) =>
+  page.evaluate((s) => {
+    Object.defineProperty(document, 'visibilityState', { value: s, configurable: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+  }, state)
 const moved = (page: Page, from: number) =>
   expect(async () => expect(await num(page, 'distance')).toBeGreaterThan(from)).toPass({ timeout: 20_000 })
 
@@ -90,6 +95,7 @@ test('gateway を再起動しても、新しいコードを入れれば続きか
   await input.fill(gateway.code.toLowerCase())
   await page.getByRole('button', { name: '接続', exact: true }).click()
   await expect(id(page, 'resume')).toBeEnabled()
+  await expect(page.getByText('接続しました。再開できます')).toBeVisible()
   expect(await num(page, 'distance')).toBe(before)
   await id(page, 'resume').click()
   await moved(page, before)
@@ -98,17 +104,58 @@ test('gateway を再起動しても、新しいコードを入れれば続きか
 test('画面を離れると一時停止し、戻っても距離が飛ばない', async ({ page, gateway }) => {
   await startRide(page, gateway)
   await moved(page, 0)
-  const setVisibility = (state: string) =>
-    page.evaluate((s) => {
-      Object.defineProperty(document, 'visibilityState', { value: s, configurable: true })
-      document.dispatchEvent(new Event('visibilitychange'))
-    }, state)
-  await setVisibility('hidden')
+  await setVisibility(page, 'hidden')
   const before = await id(page, 'distance').textContent()
   await page.waitForTimeout(2000)
-  await setVisibility('visible')
+  await setVisibility(page, 'visible')
   await expect(id(page, 'resume')).toBeVisible()
   await expect(id(page, 'distance')).toHaveText(before!)
+})
+
+test('スリープ中に通信が無言で切れ、gateway も再起動していたら、戻ったときにコードを求める', async ({ page, gateway }) => {
+  // 切断の通知が届かない状態を作る。以後の新しい接続は通常どおり通す
+  const silence: (() => void)[] = []
+  await page.routeWebSocket(/\/ws\/telemetry$/, (ws) => {
+    let silent = false
+    silence.push(() => (silent = true))
+    const server = ws.connectToServer()
+    server.onMessage((m) => {
+      if (!silent) ws.send(m)
+    })
+    server.onClose((code, reason) => {
+      if (!silent) void ws.close({ code, reason })
+    })
+  })
+  await startRide(page, gateway)
+  await moved(page, 0)
+  await setVisibility(page, 'hidden')
+  silence.forEach((f) => f())
+  await gateway.stop()
+  await gateway.start()
+  const before = await num(page, 'distance')
+  await setVisibility(page, 'visible')
+  const input = page.getByLabel('接続コード')
+  await expect(input).toBeVisible({ timeout: 3000 })
+  await input.fill(gateway.code)
+  await page.getByRole('button', { name: '接続', exact: true }).click()
+  await expect(id(page, 'resume')).toBeEnabled()
+  await id(page, 'resume').click()
+  await moved(page, before)
+})
+
+test('描画がエラーで止まったら、一時停止して知らせる', async ({ page, gateway }) => {
+  await page.addInitScript(() => {
+    const draw = WebGL2RenderingContext.prototype.drawElements
+    WebGL2RenderingContext.prototype.drawElements = function (...args) {
+      if ((window as unknown as { breakDraw?: boolean }).breakDraw) throw new Error('テスト用の描画エラー')
+      return draw.apply(this, args)
+    }
+  })
+  await startRide(page, gateway)
+  await moved(page, 0)
+  await page.evaluate(() => Object.assign(window, { breakDraw: true }))
+  await expect(page.getByRole('alert')).toContainText('描画が中断しました')
+  await expect(id(page, 'resume')).toBeDisabled()
 })
 
 test('操作できるものはすべて 44px 以上', async ({ page, gateway }) => {

@@ -24,7 +24,7 @@ scene.onStatus((s) => {
   status = s
   retry.hidden = s.kind !== 'failed'
 })
-scene.onContextLost(() => lost++)
+scene.onGraphicsLost(() => lost++)
 retry.onclick = () => scene.retry()
 move.onclick = () => {
   moving = !moving

@@ -39,6 +39,9 @@ export interface TelemetryClient {
 const BIKE_STALE_MS = 3000
 const HEART_RATE_STALE_MS = 5000
 const RETRY_MS = [1000, 2000, 4000, 5000]
+/** gateway は 1 秒に 4 回送る。これだけ無音なら、切断の通知がなくても切れている */
+const SILENCE_MS = 5000
+const CONNECT_TIMEOUT_MS = 10_000
 const CLOSE_UNAUTHORIZED = 4401
 const CLOSE_BUSY = 4429
 
@@ -71,18 +74,35 @@ export function createTelemetryClient(o: {
   let receivedAt = 0
   let failures = 0
   let timer: ReturnType<typeof setTimeout> | undefined
+  let watchdog: ReturnType<typeof setTimeout> | undefined
+
+  function retryLater() {
+    link = 'lost'
+    timer = setTimeout(connect, RETRY_MS[Math.min(failures++, RETRY_MS.length - 1)])
+  }
+
+  function giveUpAfter(ms: number) {
+    clearTimeout(watchdog)
+    watchdog = setTimeout(() => {
+      drop()
+      retryLater()
+    }, ms)
+  }
 
   function connect() {
     clearTimeout(timer)
+    giveUpAfter(CONNECT_TIMEOUT_MS)
     const ws = new Socket(o.url)
     socket = ws
     let lastSeq = 0
     ws.onopen = () => {
       if (ws !== socket) return
       link = 'open'
+      giveUpAfter(SILENCE_MS)
     }
     ws.onmessage = (e) => {
       if (ws !== socket) return
+      giveUpAfter(SILENCE_MS)
       const t = parseTelemetry(e.data)
       if (!t || t.seq <= lastSeq) return
       failures = 0
@@ -92,17 +112,16 @@ export function createTelemetryClient(o: {
     }
     ws.onclose = (e) => {
       if (ws !== socket) return
+      clearTimeout(watchdog)
       if (e.code === CLOSE_UNAUTHORIZED) link = 'unauthorized'
       else if (e.code === CLOSE_BUSY) link = 'busy'
-      else {
-        link = 'lost'
-        timer = setTimeout(connect, RETRY_MS[Math.min(failures++, RETRY_MS.length - 1)])
-      }
+      else retryLater()
     }
   }
 
   function drop() {
     clearTimeout(timer)
+    clearTimeout(watchdog)
     const old = socket
     socket = null
     old?.close()

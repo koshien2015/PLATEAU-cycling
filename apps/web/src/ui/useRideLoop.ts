@@ -59,10 +59,13 @@ export function useRideLoop(scene: RideScene | null, client: TelemetryClient | n
   useEffect(() => {
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') act('pause', 'hidden')
+      // スリープ中に通信が無言で切れることがあるので、戻ったらつなぎ直す。
+      // コードの入力待ちなら、入力欄を消さないようそのままにする
+      else if (client && client.view().link !== 'unauthorized') client.reconnect()
     }
     document.addEventListener('visibilitychange', onVisibility)
     return () => document.removeEventListener('visibilitychange', onVisibility)
-  }, [act])
+  }, [act, client])
 
   return { ...snapshot, act }
 }

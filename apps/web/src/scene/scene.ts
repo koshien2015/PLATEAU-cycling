@@ -36,7 +36,8 @@ export interface RideScene {
   /** 初期化に失敗したデータだけを取り直す */
   retry(): void
   onStatus(cb: (s: SceneStatus) => void): () => void
-  onContextLost(cb: () => void): () => void
+  /** 描画が止まり、自力では戻らないとき */
+  onGraphicsLost(cb: () => void): () => void
   destroy(): void
 }
 
@@ -155,9 +156,14 @@ export function createRideScene(
     emit({ kind: 'failed', message: `${names}のデータを読み込めませんでした` })
   }
 
-  const contextLostListeners = new Set<() => void>()
-  const onLost = () => contextLostListeners.forEach((cb) => cb())
+  const graphicsLostListeners = new Set<() => void>()
+  const onLost = () => graphicsLostListeners.forEach((cb) => cb())
   scene.canvas.addEventListener('webglcontextlost', onLost)
+  // 描画中の例外で Cesium は描画ループを止めるため、こちらから知らせる
+  scene.renderError.addEventListener((_scene: unknown, error: unknown) => {
+    console.error('描画エラー', error)
+    onLost()
+  })
 
   let lastS = Number.NaN
   let heading = 0
@@ -198,9 +204,9 @@ export function createRideScene(
       cb(status)
       return () => statusListeners.delete(cb)
     },
-    onContextLost(cb) {
-      contextLostListeners.add(cb)
-      return () => contextLostListeners.delete(cb)
+    onGraphicsLost(cb) {
+      graphicsLostListeners.add(cb)
+      return () => graphicsLostListeners.delete(cb)
     },
     destroy() {
       destroyed = true

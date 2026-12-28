@@ -97,7 +97,7 @@ export function App() {
 
   useEffect(
     () =>
-      scene?.onContextLost(() => {
+      scene?.onGraphicsLost(() => {
         setGraphicsLost(true)
         act('pause', 'graphics')
       }),
@@ -187,7 +187,11 @@ export function App() {
         </div>
       )}
 
-      {ride.phase === 'paused' && pauseReason && <div className="paused">{PAUSE_TEXT[pauseReason]}</div>}
+      {ride.phase === 'paused' && pauseReason && (
+        <div className="paused">
+          {pauseReason === 'auth' && view.link === 'open' ? '接続しました。再開できます' : PAUSE_TEXT[pauseReason]}
+        </div>
+      )}
 
       <div className="bottom">
         {riding && (
