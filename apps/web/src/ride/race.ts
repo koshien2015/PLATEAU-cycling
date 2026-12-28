@@ -26,11 +26,11 @@ interface Style {
 
 // 体重の軽い選手は上りに、重い選手は平地と下りに強い
 const STYLES: Style[] = [
-  { name: 'CPU クライマー', trait: '上りで速い', color: '#d8432b', weight: 0.86, power: ({ grade }) => (grade > 0.012 ? 1.01 : 0.9) },
-  { name: 'CPU スプリンター', trait: '残り400mで加速', color: '#7b3fb5', weight: 1.14, power: ({ leftM }) => (leftM < 400 ? 1.75 : 1.02) },
+  { name: 'CPU クライマー', trait: '上りで速い', color: '#d8432b', weight: 0.93, power: ({ grade }) => (grade > 0.012 ? 1.02 : 0.88) },
+  { name: 'CPU スプリンター', trait: '残り400mで加速', color: '#7b3fb5', weight: 1.07, power: ({ leftM }) => (leftM < 400 ? 1.6 : 0.99) },
   { name: 'CPU ペースメーカー', trait: 'ずっと一定', color: '#1f6fd1', weight: 1, power: () => 0.99 },
-  { name: 'CPU 逃げ屋', trait: '序盤に飛び出す', color: '#e08a12', weight: 0.95, power: ({ doneM, leftM }) => (doneM < 900 ? 1.3 : leftM < 300 ? 1.2 : 0.96) },
-  { name: 'CPU スロースターター', trait: '後半に上げる', color: '#2f8f4e', weight: 1.05, power: ({ doneM, lengthM }) => (doneM < lengthM / 2 ? 0.93 : 1.07) },
+  { name: 'CPU 逃げ屋', trait: '序盤に飛び出す', color: '#e08a12', weight: 0.98, power: ({ doneM, leftM }) => (doneM < 900 ? 1.25 : leftM < 300 ? 1.2 : 0.96) },
+  { name: 'CPU スロースターター', trait: '後半に上げる', color: '#2f8f4e', weight: 1.02, power: ({ doneM, lengthM }) => (doneM < lengthM / 2 ? 0.96 : 1.1) },
 ]
 export const RIVALS = STYLES.map(({ name, trait, color }) => ({ name, trait, color }))
 
@@ -116,7 +116,7 @@ export function createRace(seed: number, baseW: number | null, riderKg: number, 
     rivals: [
       ...cpus.map(({ name, color, weight, power }, i): Rival => ({
         ...start(i), id: `cpu${i + 1}`, name, color, kg: riderKg * weight, power, ghost: null,
-        finishS: null, form: 0.955 + 0.09 * next(), wave: next() * 100, joules: 0,
+        finishS: null, form: 0.94 + 0.09 * next(), wave: next() * 100, joules: 0,
       })),
       ...ghosts.map((ghost, i): Rival => ({
         ...start(cpus.length + i), id: ghost.id, name: ghost.name, color: ghost.color, kg: riderKg, power: () => 0, ghost,

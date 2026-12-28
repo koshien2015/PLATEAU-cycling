@@ -23,8 +23,15 @@ test('上りは遅く、重いほど遅い。下りは速い', () => {
   expect(at(0.03)).toBeLessThan(at(0) - 4)
   expect(at(0.03, 80)).toBeLessThan(at(0.03, 50) - 1.5)
   expect(at(-0.03)).toBeGreaterThan(at(0) + 4)
-  expect(at(0.055)).toBeGreaterThan(10)
   expect(steadySpeedKph(0, 65, 0)).toBe(0)
+})
+test('坂は実際どおりに効く', () => {
+  // 74kg を 5% の坂で時速 10km：坂 100.8W + 転がり 8.9W + 空気 4.4W を、伝わる割合 0.976 で割る
+  expect(steadySpeedKph(116.9, 65, 0.05)).toBeCloseTo(10, 1)
+})
+test('いちばん急な上りで止まっても、低いパワーで走り出せる', () => {
+  expect(run(riding, 60, 50, 0.055, 80).speedKph).toBeCloseTo(steadySpeedKph(50, 80, 0.055), 1)
+  expect(steadySpeedKph(50, 80, 0.055)).toBeGreaterThan(3)
 })
 test('開始前は動かない', () => expect(run(initialRide, 5, 80)).toEqual(initialRide))
 test('こぎ続けると、その坂とパワーでの速さに落ち着く', () => {
@@ -34,7 +41,7 @@ test('こぎ続けると、その坂とパワーでの速さに落ち着く', ()
   }
   expect(long(riding, 80, 0)).toBeCloseTo(steadySpeedKph(80, 65, 0), 1)
   expect(long(riding, 80, 0.04)).toBeCloseTo(steadySpeedKph(80, 65, 0.04), 1)
-  expect(long(riding, 400, -0.055)).toBeLessThanOrEqual(60)
+  expect(long(riding, 400, -0.055)).toBeCloseTo(60, 6)
 })
 test('走り出して 10 秒で 12km/h を超え、勢いは上りに入ってもすぐには消えない', () => {
   expect(run(riding, 10, 80).speedKph).toBeGreaterThan(12)

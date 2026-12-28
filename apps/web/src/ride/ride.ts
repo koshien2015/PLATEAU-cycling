@@ -1,5 +1,5 @@
 /** 速度式や定数を変えたら上げる。走行履歴とゴーストの比較条件に使う。 */
-export const SPEED_MODEL_VERSION = 3
+export const SPEED_MODEL_VERSION = 4
 
 const POWER_TAU_S = 1
 const MIN_POWER_W = 1
@@ -12,11 +12,9 @@ const EFFICIENCY = 0.976
 const ROLLING = 0.0044
 /** 空気抵抗。速度 (m/s) の 2 乗に掛ける */
 const AIR = 0.205
-/** 坂の効き方。1 が実際どおり。低い出力でも上れるように弱める */
-const SLOPE_FEEL = 0.5
 const MAX_MPS = 60 / 3.6
-/** 走り出しで力が無限大にならないようにする速度 */
-const LAUNCH_MPS = 2
+/** 走り出しで力が無限大にならないようにする速度。大きいと、急な上りで止まったあとに走り出せない */
+const LAUNCH_MPS = 0.5
 /** 足を止めたときと、センサーが途絶えたときに加えるブレーキ (m/s²) */
 const COAST_BRAKE = 0.36
 const LOST_BRAKE = 1
@@ -46,7 +44,7 @@ export const initialRide: RideState = {
 
 /** 進むのを妨げる力 (N)。下りでは負になる */
 const resistance = (mps: number, massKg: number, grade: number, air = 1) =>
-  massKg * GRAVITY * (ROLLING + grade * SLOPE_FEEL) + AIR * air * mps * mps
+  massKg * GRAVITY * (ROLLING + grade) + AIR * air * mps * mps
 
 /** 同じパワーと坂が続いたときに落ち着く速さ */
 export function steadySpeedKph(powerW: number, riderKg: number, grade: number): number {
