@@ -1,0 +1,72 @@
+"""gateway の起動。python -m gateway.server --source mock [--lan <PC の LAN IPv4>]"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from dataclasses import dataclass
+from ipaddress import AddressValueError, IPv4Address, IPv4Network
+from pathlib import Path
+
+import uvicorn
+
+from ..sensors.mock import MockSource
+from .app import create_app
+from .security import new_code
+
+WEB_DIST = Path(__file__).parents[5] / "apps" / "web" / "dist"
+PRIVATE = [IPv4Network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")]
+
+
+@dataclass(frozen=True)
+class Config:
+    host: str
+    port: int
+    origins: set[str]
+    dev: bool
+
+
+def _lan_address(text: str) -> str:
+    try:
+        ip = IPv4Address(text)
+    except AddressValueError:
+        raise argparse.ArgumentTypeError("PC の LAN IPv4 アドレスを指定してください") from None
+    if not any(ip in net for net in PRIVATE):
+        raise argparse.ArgumentTypeError("家庭内 LAN のアドレス（192.168.x.x など）だけを指定できます")
+    return str(ip)
+
+
+def build_config(argv: list[str] | None = None) -> Config:
+    p = argparse.ArgumentParser(prog="gateway.server")
+    p.add_argument("--source", required=True, choices=["mock"], help="mock は模擬センサー。実機は Phase C で対応")
+    p.add_argument("--lan", type=_lan_address, metavar="IPv4", help="LAN に公開するときの PC のアドレス")
+    p.add_argument("--port", type=int, default=8000)
+    p.add_argument("--dev-origin", help="開発用。Vite など、接続を許可するオリジン")
+    a = p.parse_args(argv)
+    hosts = [a.lan] if a.lan else ["127.0.0.1", "localhost"]
+    origins = {f"http://{h}:{a.port}" for h in hosts}
+    if a.dev_origin:
+        origins.add(a.dev_origin.rstrip("/"))
+    return Config(hosts[0], a.port, origins, bool(a.dev_origin))
+
+
+def main() -> int:
+    config = build_config()
+    if not (WEB_DIST / "index.html").exists() and not config.dev:
+        print("画面のファイルがありません。先に次を実行してください: pnpm --filter web build", file=sys.stderr)
+        return 1
+    code = new_code()
+    app = create_app(
+        MockSource(), code=code, origins=config.origins,
+        static_dir=WEB_DIST if WEB_DIST.exists() else None,
+    )
+    print("モード: MOCK（模擬センサー。実機ではありません）")
+    print(f"接続コード: {code}")
+    print(f"開く URL: http://{config.host}:{config.port}/?code={code}", flush=True)
+    # アクセスログには接続コード付きの URL が残るため出さない
+    uvicorn.run(app, host=config.host, port=config.port, access_log=False, log_level="warning", ws_max_size=1024)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
