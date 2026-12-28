@@ -2,6 +2,7 @@ import type { Standing } from '../ride/race'
 import type { RideState } from '../ride/ride'
 import { gradeAt, type Route } from '../route/route'
 import type { TelemetryView } from '../telemetry/client'
+import { Digits } from './Digits'
 import { formatKm, formatTime } from './format'
 import { Profile } from './Profile'
 
@@ -10,7 +11,7 @@ function Metric(p: { id: string; label: string; value: string; unit?: string; cl
     <div className={`metric ${p.className ?? ''}`}>
       <span className="metric-label">{p.label}</span>
       <span className="metric-value" data-testid={p.id}>
-        {p.value}
+        <Digits text={p.value} />
         {p.unit && <small> {p.unit}</small>}
       </span>
     </div>
@@ -18,6 +19,8 @@ function Metric(p: { id: string; label: string; value: string; unit?: string; cl
 }
 
 const whole = (v: number | null) => (v === null ? '—' : String(Math.round(v)))
+/** 相手の強さと同じ W で、ちょうど半分まで点く */
+const CELLS = 20
 
 interface Props {
   ride: RideState
@@ -38,32 +41,35 @@ export function Hud({ ride, view, route, laps, rivals, rivalW }: Props) {
   return (
     <section className="hud" aria-label="走行情報">
       <div className="metrics">
-        <div className="power" data-strong={rivalW !== null && power >= rivalW}>
+        <div className="power">
           <Metric id="power" className="big" label={view.latest?.mode === 'mock' ? '模擬パワー' : '実測パワー'} value={whole(view.powerW)} unit="W" />
           {rivalW !== null && (
-            <div className="effort" title="目盛りは相手の強さ">
-              <div style={{ width: `${Math.min(100, (power / rivalW) * 50)}%` }} />
+            <div className="effort" data-strong={power >= rivalW} aria-hidden>
+              {Array.from({ length: CELLS }, (_, i) => (
+                <i key={i} data-on={power > 0 && i < Math.round((power / rivalW) * (CELLS / 2))} />
+              ))}
+              <span>相手 {rivalW}</span>
             </div>
           )}
         </div>
-        <Metric id="speed" className="big" label="バーチャル速度" value={ride.speedKph.toFixed(1)} unit="km/h" />
-        {sky && (
-          <Metric
-            id="grade"
-            className={grade > 1.2 ? 'climb' : grade < -1.2 ? 'descent' : ''}
-            label={grade > 1.2 ? '上り ▲' : grade < -1.2 ? '下り ▼' : '勾配'}
-            value={grade.toFixed(1).replace(/^-(0\.0)$/, '$1')}
-            unit="%"
-          />
-        )}
-        <Metric id="heart-rate" label="心拍" value={whole(view.heartRateBpm)} unit="bpm" />
-        <Metric id="cadence" label="ケイデンス" value={whole(view.cadenceRpm)} unit="rpm" />
-        <Metric id="distance" label={laps > 1 ? `距離（${lap}/${laps} 周）` : '走行距離'} value={formatKm(ride.distanceM)} unit="km" />
-        <Metric id="time" label="経過時間" value={formatTime(ride.rideTimeS)} />
+        <div className="cells">
+          {sky && (
+            <Metric
+              id="grade"
+              className={grade > 1.2 ? 'climb' : grade < -1.2 ? 'descent' : ''}
+              label={grade > 1.2 ? '上り ▲' : grade < -1.2 ? '下り ▼' : '勾配'}
+              value={grade.toFixed(1).replace(/^-(0\.0)$/, '$1')}
+              unit="%"
+            />
+          )}
+          <Metric id="cadence" label="ケイデンス" value={whole(view.cadenceRpm)} unit="rpm" />
+          <Metric id="heart-rate" label="心拍" value={whole(view.heartRateBpm)} unit="bpm" />
+          <Metric id="distance" label={laps > 1 ? `距離 ${lap}/${laps} 周` : '走行距離'} value={formatKm(ride.distanceM)} unit="km" />
+          <Metric id="time" label="経過時間" value={formatTime(ride.rideTimeS)} />
+        </div>
+        <Metric id="speed" className="big speed" label="バーチャル速度" value={ride.speedKph.toFixed(1)} unit="km/h" />
       </div>
-      {sky && <Profile route={route} distanceM={ride.distanceM} rivals={rivals} />}
       <div
-        className="progress"
         role="progressbar"
         aria-label="コースの進み具合"
         aria-valuemin={0}
@@ -71,7 +77,7 @@ export function Hud({ ride, view, route, laps, rivals, rivalW }: Props) {
         aria-valuenow={Math.round(progress)}
         data-testid="progress"
       >
-        <div style={{ width: `${progress}%` }} />
+        {sky ? <Profile route={route} distanceM={ride.distanceM} rivals={rivals} /> : <div className="progress"><div style={{ width: `${progress}%` }} /></div>}
       </div>
     </section>
   )

@@ -115,3 +115,32 @@ test('順位表は前から順に並び、自分との差を示す', () => {
   expect(list.find((r) => r.id === 'me')!.gapM).toBe(0)
   expect(list.every((r) => Number.isFinite(r.gapS))).toBe(true)
 })
+test('差は、同じ地点を通った時刻の差で示す', () => {
+  const race = createRace(5, 80, 65)
+  let me = reduceRide(initialRide, 'start')
+  const past: { t: number; at: Record<string, number> }[] = []
+  for (let i = 0; i < 150 / DT; i++) {
+    me = stepRide(me, { dtS: DT, powerW: 80, riderKg: 65, routeLengthM: LENGTH, grade: grade(me.distanceM), air: 1 - race.draft })
+    stepRace(race, me, { dtS: DT, powerW: 80, lengthM: LENGTH, grade })
+    past.push({ t: race.clockS, at: { me: me.distanceM, ...Object.fromEntries(race.cpus.map((c) => [c.id, c.ride.distanceM])) } })
+  }
+  const passed = (id: string, s: number) => past.find((p) => p.at[id]! >= s)!.t
+  for (const r of standings(race, me)) {
+    if (r.id === 'me') expect(r.gapS).toBe(0)
+    else if (r.gapM > 0) expect(r.gapS).toBeCloseTo(race.clockS - passed(r.id, me.distanceM), 0)
+    else expect(r.gapS).toBeCloseTo(passed('me', r.distanceM) - race.clockS, 0)
+  }
+})
+test('止まっている間は、前の人とのタイム差だけが開いていく', () => {
+  const { race, me } = runRace(5, (t) => (t < 60 ? 60 : 0), 60)
+  const first = standings(race, me)[0]!
+  for (let i = 0; i < 10 / DT; i++) stepRace(race, me, { dtS: DT, powerW: 0, lengthM: LENGTH, grade })
+  const later = standings(race, me).find((r) => r.id === first.id)!
+  expect(later.gapS - first.gapS).toBeCloseTo(10, 0)
+})
+test('結果を求めても、走っているレースの記録は変わらない', () => {
+  const r = runRace(4, () => 110)
+  const before = JSON.stringify(r.race)
+  raceResults(r.race, r.me, { lengthM: LENGTH, grade, averageW: 110 })
+  expect(JSON.stringify(r.race)).toBe(before)
+})

@@ -77,7 +77,7 @@ uv run --directory services/gateway python -m gateway.sensors.ble_cli scan
 | ポートが使われている | `-Port 8010` のように付けて起動する |
 | 「バイクが未接続です」のまま | 純正アプリを終了し、ペダルを回す。Ctrl+C を使わずに閉じた直後は、つながるまで 30 秒ほどかかる。だめならバイクの電源を入れ直す |
 | 地図が読み込めない | インターネット接続を確認し、「地図を再読み込み」を押す。配信元が止まっている場合もある |
-| 動きが重い、描画が中断する | 右上の「画質」を下げる |
+| 動きが重い、描画が中断する | 開始前の右上か、一時停止の画面で「画質」を下げる |
 | BLE の機器が見つからない | Windows の Bluetooth をオンにし、純正アプリを終了する |
 
 ## コースを追加する
@@ -171,6 +171,9 @@ pnpm --filter web dev    # http://localhost:5173/?code=<接続コード> を開�
 - 相手はコンピューターが動かす架空の選手です。自分と同じ計算式で走り、順位に合わせて手加減や加速をすることはありません。
 - 「相手の強さ (W)」を自分の平均パワーに近づけると競り合いになります。完走すると、次は今回の平均に合わせます。
 - 前の人のすぐ後ろにつくと、空気抵抗が最大 35% 減ります。横の動きは自動です。
+- 左の順位表の数字は、自分とのタイム差（秒）です。同じ地点を通った時刻の差で計算します。
+- 上りの間は頂上まで、最後の 1km はゴールまでの残りを、画面の上に表示します。
+- 走行を終えるときは、右上の一時停止を押してから「走行を終了」を選びます。画質もここで変えられます。
 - 「視点」で、後ろからの眺めと自分の目の高さを切り替えられます。
 - 結果はまだ保存されません。
 
@@ -202,4 +205,4 @@ pnpm --filter web dev    # http://localhost:5173/?code=<接続コード> を開�
 
 PLATEAU の配信は試験運用で、提供期間は保証されていません。
 
-主なライブラリ（版は `pnpm-lock.yaml` と `services/gateway/uv.lock` に固定）：CesiumJS 1.148（Apache-2.0）、React 19（MIT）、Vite 8（MIT）、Bleak（MIT）、FastAPI（MIT）、Uvicorn（BSD-3-Clause）。
+主なライブラリ（版は `pnpm-lock.yaml` と `services/gateway/uv.lock` に固定）：CesiumJS 1.148（Apache-2.0）、React 19（MIT）、書体 Chakra Petch（SIL OFL 1.1）、Vite 8（MIT）、Bleak（MIT）、FastAPI（MIT）、Uvicorn（BSD-3-Clause）。

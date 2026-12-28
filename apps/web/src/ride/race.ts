@@ -33,6 +33,25 @@ const STYLES: Style[] = [
 ]
 export const RIVALS = STYLES.map(({ name, trait, color }) => ({ name, trait, color }))
 
+/** TRAIL_M ごとの地点を通った時刻。タイム差は、同じ地点を通った時刻の差で求める */
+type Trail = number[]
+const TRAIL_M = 5
+
+function leaveTrail(trail: Trail, { distanceM, speedKph }: RideState, clockS: number) {
+  while (trail.length * TRAIL_M <= distanceM) {
+    const past = (distanceM - trail.length * TRAIL_M) / Math.max(1, speedKph / 3.6)
+    trail.push(Math.max(trail.at(-1) ?? 0, clockS - past))
+  }
+}
+
+/** その地点を通った時刻。最後の印より先は、今いる場所までの間をとる */
+function passedAt(trail: Trail, headM: number, clockS: number, s: number): number {
+  const i = Math.floor(s / TRAIL_M)
+  const from = trail[i] ?? clockS
+  const [to, stepM] = i + 1 < trail.length ? [trail[i + 1]!, TRAIL_M] : [clockS, headM - i * TRAIL_M]
+  return from + ((to - from) * (s - i * TRAIL_M)) / Math.max(stepM, 0.01)
+}
+
 export interface Cpu {
   id: string
   name: string
@@ -47,6 +66,7 @@ export interface Cpu {
   /** 出力の揺らぎの周期をずらす */
   wave: number
   joules: number
+  trail: Trail
   power: Style['power']
 }
 
@@ -57,6 +77,7 @@ export interface Race {
   /** 自分の横位置と、自分に効いている空気抵抗の減り */
   x: number
   draft: number
+  trail: Trail
 }
 
 export interface RaceInput {
@@ -83,10 +104,10 @@ export function createRace(seed: number, baseW: number, riderKg: number): Race {
   // 全員が横一列で始める。自分は中央寄り
   const lanes = [-3, -1.8, 0.6, 1.8, 3].map((x) => ({ x, order: next() })).sort((a, b) => a.order - b.order)
   return {
-    baseW, clockS: 0, x: -0.6, draft: 0,
+    baseW, clockS: 0, x: -0.6, draft: 0, trail: [],
     cpus: STYLES.map(({ name, color, weight, power }, i) => ({
       id: `cpu${i + 1}`, name, color, kg: riderKg * weight, power, ride: reduceRide(initialRide, 'start'),
-      x: lanes[i]!.x, finishS: null, form: 0.955 + 0.09 * next(), wave: next() * 100, joules: 0,
+      x: lanes[i]!.x, finishS: null, form: 0.955 + 0.09 * next(), wave: next() * 100, joules: 0, trail: [],
     })),
   }
 }
@@ -151,11 +172,13 @@ export function stepRace(race: Race, me: RideState, { dtS, powerW, lengthM, grad
     }
     const cpuW = powerW === null ? null : share * race.baseW
     c.ride = stepRide(c.ride, { dtS, powerW: cpuW, routeLengthM: Infinity, grade: here, riderKg: c.kg, air: 1 - draft })
+    leaveTrail(c.trail, c.ride, race.clockS)
     if (c.finishS === null) {
       c.joules += (cpuW ?? 0) * dt
       if (c.ride.distanceM >= lengthM) c.finishS = race.clockS
     }
   })
+  leaveTrail(race.trail, me, race.clockS)
   race.draft = draftBehind(spots.slice(1).map((o) => o.s - me.distanceM))
   const lanes = spots.map((_, i) => nextLane(spots, i, dt))
   race.x = lanes[0]!
@@ -175,16 +198,26 @@ export interface Standing {
   distanceM: number
   /** 自分との差。前にいれば正 */
   gapM: number
+  /** 自分とのタイム差。前にいれば正 */
   gapS: number
 }
 
 export const ME = { id: 'me', name: 'あなた', color: '#f4d03f' }
 
 export function standings(race: Race, me: RideState): Standing[] {
-  const mps = Math.max(2, me.speedKph / 3.6)
-  return [{ ...ME, distanceM: me.distanceM }, ...race.cpus.map((c) => ({ id: c.id, name: c.name, color: c.color, distanceM: c.ride.distanceM }))]
+  const { clockS } = race
+  const gapS = (c: Cpu) => {
+    const at = c.ride.distanceM
+    return at >= me.distanceM
+      ? clockS - passedAt(c.trail, at, clockS, me.distanceM)
+      : passedAt(race.trail, me.distanceM, clockS, at) - clockS
+  }
+  return [
+    { ...ME, distanceM: me.distanceM, gapS: 0 },
+    ...race.cpus.map((c) => ({ id: c.id, name: c.name, color: c.color, distanceM: c.ride.distanceM, gapS: gapS(c) })),
+  ]
     .sort((a, b) => b.distanceM - a.distanceM)
-    .map((r, i) => ({ ...r, rank: i + 1, gapM: r.distanceM - me.distanceM, gapS: (r.distanceM - me.distanceM) / mps }))
+    .map((r, i) => ({ ...r, rank: i + 1, gapM: r.distanceM - me.distanceM }))
 }
 
 export interface RaceResult {
@@ -200,7 +233,7 @@ export interface RaceResult {
 export function raceResults(
   race: Race, me: RideState, o: { lengthM: number; grade: (s: number) => number; averageW: number },
 ): RaceResult[] {
-  const rest: Race = { ...race, cpus: race.cpus.map((c) => ({ ...c })) }
+  const rest: Race = { ...race, trail: [...race.trail], cpus: race.cpus.map((c) => ({ ...c, trail: [...c.trail] })) }
   let mine = me
   for (let i = 0; i < 200_000 && rest.cpus.some((c) => c.finishS === null); i++) {
     mine = { ...mine, distanceM: mine.distanceM + 1.5 } // 自分はゴールの先へ抜けていく

@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState, type ComponentProps } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ME } from '../ride/race'
 import { availableRoutes } from '../route/catalog'
 import { createRideScene, type Quality, type RideScene, type SceneStatus, type Viewpoint } from '../scene/scene'
 import { createTelemetryClient, openSession, type TelemetryClient, type TelemetryView } from '../telemetry/client'
 import { ConnectCode } from './ConnectCode'
-import { climbsOf, createAnnouncer, type Announcement } from './events'
+import { climbsOf, createAnnouncer, stretchAt, type Announcement } from './events'
 import {
   QualitySelect, RIVAL, WEIGHT, loadQuality, loadRival, loadViewpoint, loadWeight, parseRival, parseWeight,
   saveQuality, saveRival, saveViewpoint, saveWeight,
@@ -12,8 +12,9 @@ import {
 import { formatKm, formatTime } from './format'
 import { Hud } from './Hud'
 import { MockPanel } from './MockPanel'
-import { Banner, Confetti, Countdown, RaceBoard, RaceResults } from './Race'
+import { Banner, Confetti, Countdown, RaceBoard, RaceResults, type BannerProps } from './Race'
 import { StartScreen } from './StartScreen'
+import { StretchCard } from './Stretch'
 import { useRideLoop, type PauseReason } from './useRideLoop'
 import { useWakeLock } from './useWakeLock'
 
@@ -26,7 +27,7 @@ const PAUSE_TEXT: Record<PauseReason, string> = {
 
 /** 開始を押してから走り出すまで。こぎ始める時間をとる */
 const COUNTDOWN_S = 5
-const BANNER_MS = 3200
+const BANNER_MS = 2600
 
 /** 1 行で状態を伝える。問題がなければ null。 */
 function connectionProblem(view: TelemetryView): string | null {
@@ -134,19 +135,20 @@ export function App() {
     [scene, act],
   )
 
-  const [banner, setBanner] = useState<{ key: number; what: ComponentProps<typeof Banner> } | null>(null)
-  const show = (what: ComponentProps<typeof Banner>) => setBanner((b) => ({ key: (b?.key ?? 0) + 1, what }))
+  const [banner, setBanner] = useState<{ key: number; what: BannerProps } | null>(null)
+  const show = (what: BannerProps) => setBanner((b) => ({ key: (b?.key ?? 0) + 1, what }))
   useEffect(() => {
     if (!banner) return
     const timer = setTimeout(() => setBanner(null), BANNER_MS)
     return () => clearTimeout(timer)
   }, [banner])
 
+  const climbs = useMemo(() => (route ? climbsOf(route) : []), [route])
   const announcer = useRef<ReturnType<typeof createAnnouncer> | null>(null)
   useEffect(() => {
     if (ride.phase === 'idle') announcer.current = null
     if (ride.phase !== 'riding' || route?.kind !== 'sky') return
-    announcer.current ??= createAnnouncer({ lapM: route.lengthM, laps, climbs: climbsOf(route) })
+    announcer.current ??= createAnnouncer({ lapM: route.lengthM, laps })
     const list = race?.standings ?? []
     const i = list.findIndex((r) => r.id === ME.id)
     const news: Announcement | null = announcer.current({
@@ -161,7 +163,7 @@ export function App() {
       if (countdown > 1) return setCountdown(countdown - 1)
       setCountdown(null)
       act('start')
-      show({ kind: 'go', title: 'GO!' })
+      show({ kind: 'go', title: 'GO' })
     }, 1000)
     // 画面を離れたら取り消す。戻ったときに走り出していると困る
     const cancel = () => document.visibilityState === 'hidden' && setCountdown(null)
@@ -185,12 +187,24 @@ export function App() {
   }
   const begin = () => (sky && racing ? setCountdown(COUNTDOWN_S) : act('start'))
 
+  const qualitySelect = (
+    <QualitySelect
+      value={quality}
+      onChange={(q: Quality) => {
+        setQuality(q)
+        saveQuality(q)
+        scene?.setQuality(q)
+      }}
+    />
+  )
+
   if (!route) return <p className="panel dialog">コースのデータがありません。</p>
 
   const problem = connectionProblem(view)
   const canRide = mapStatus.kind === 'ready' && view.link === 'open' && !graphicsLost
   const mock = view.latest?.mode === 'mock'
   const riding = ride.phase === 'riding' || ride.phase === 'paused'
+  const stretch = riding && sky ? stretchAt({ lapM: route.lengthM, laps, climbs }, ride.distanceM) : null
   const done = ride.phase === 'finished' || ride.phase === 'ended'
 
   return (
@@ -214,14 +228,8 @@ export function App() {
       </div>
 
       <div className="side">
-        <QualitySelect
-          value={quality}
-          onChange={(q: Quality) => {
-            setQuality(q)
-            saveQuality(q)
-            scene?.setQuality(q)
-          }}
-        />
+        {mock && <MockPanel />}
+        {!riding && qualitySelect}
         {sky && (
           <button
             type="button"
@@ -235,7 +243,9 @@ export function App() {
             視点：{viewpoint === 'chase' ? '後ろから' : '自分の目'}
           </button>
         )}
-        {mock && <MockPanel />}
+        {ride.phase === 'riding' && (
+          <button type="button" className="pause" aria-label="一時停止" data-testid="pause" onClick={() => act('pause')}><i /><i /></button>
+        )}
       </div>
 
       {view.link === 'unauthorized' && <ConnectCode onConnected={() => client?.reconnect()} />}
@@ -294,30 +304,22 @@ export function App() {
         </div>
       )}
 
-      {ride.phase === 'paused' && pauseReason && (
-        <div className="paused">
-          {pauseReason === 'auth' && view.link === 'open' ? '接続しました。再開できます' : PAUSE_TEXT[pauseReason]}
+      {ride.phase === 'paused' && pauseReason && view.link !== 'unauthorized' && !graphicsLost && (
+        <div className="pause-screen">
+          <div className="pause-menu" role="group" aria-label="一時停止">
+            <h2>{pauseReason === 'auth' && view.link === 'open' ? '接続しました。再開できます' : PAUSE_TEXT[pauseReason]}</h2>
+            <button type="button" className="primary" data-testid="resume" disabled={!canRide} onClick={() => act('resume')}>再開</button>
+            {qualitySelect}
+            <button type="button" data-testid="end" onClick={() => act('end')}>走行を終了</button>
+          </div>
         </div>
       )}
 
+      {stretch && <StretchCard key={`${stretch.kind}${stretch.from}`} route={route} stretch={stretch} />}
       {riding && race && <RaceBoard list={race.standings} draft={race.draft} />}
 
-      <div className="bottom">
-        {riding && (
-          <>
-            <Hud ride={ride} view={view} route={route} laps={sky ? laps : 1} rivals={race?.standings ?? []} rivalW={race ? rivalW : null} />
-            <div className="controls">
-              {ride.phase === 'riding' ? (
-                <button type="button" data-testid="pause" onClick={() => act('pause')}>一時停止</button>
-              ) : (
-                <button type="button" className="primary" data-testid="resume" disabled={!canRide} onClick={() => act('resume')}>
-                  再開
-                </button>
-              )}
-              <button type="button" data-testid="end" onClick={() => act('end')}>終了</button>
-            </div>
-          </>
-        )}
+      <div className="bottom" data-riding={riding}>
+        {riding && <Hud ride={ride} view={view} route={route} laps={sky ? laps : 1} rivals={race?.standings ?? []} rivalW={race ? rivalW : null} />}
         <div ref={credit} className="credit" />
       </div>
     </>

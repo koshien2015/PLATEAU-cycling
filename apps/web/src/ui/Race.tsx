@@ -1,52 +1,55 @@
-import { ME, type RaceResult, type Standing } from '../ride/race'
+import { DRAFT_MAX, ME, type RaceResult, type Standing } from '../ride/race'
+import { Digits } from './Digits'
 import type { Announcement } from './events'
 import { resultMessage } from './events'
-import { formatTime } from './format'
+import { formatGap, formatTime } from './format'
 
 const Dot = ({ color }: { color: string }) => <i className="dot" style={{ background: color }} />
 
-/** 走行中の順位と、すぐ前・すぐ後ろとの差 */
+const ROW_PX = 32
+
+/** 名前の先頭の「CPU」は小さな札にして、選手の呼び名を読みやすくする */
+function Name({ name }: { name: string }) {
+  const [, cpu, rest] = /^(CPU )?(.*)$/.exec(name)!
+  return <span className="name">{cpu && <small>{cpu}</small>}{rest}</span>
+}
+
+/** 走行中の全員の順位と、自分とのタイム差 */
 export function RaceBoard({ list, draft }: { list: Standing[]; draft: number }) {
   const i = list.findIndex((r) => r.id === ME.id)
-  const [ahead, behind] = [list[i - 1], list[i + 1]]
-  const near = (label: string, r: Standing) => (
-    <p className="near">
-      <span>{label}</span>
-      <Dot color={r.color} />
-      {r.name}
-      <b>{Math.abs(r.gapM).toFixed(0)} m</b>
-    </p>
-  )
+  const ahead = list[i - 1]
   return (
     <div className="race" data-testid="race">
       <div className="rank" data-lead={i === 0}>
         <strong key={i} data-testid="rank">{i + 1}</strong>
         <span>位<small> / {list.length} 人</small></span>
+        <em>タイム差（秒）</em>
       </div>
-      {ahead ? near('前', ahead) : <p className="near lead">先頭を走っています</p>}
-      {behind && near('後', behind)}
+      <ol className="tower" style={{ height: list.length * ROW_PX }}>
+        {/* 並び順で動かすので、要素の順番は変えない */}
+        {[...list].sort((a, b) => (a.id < b.id ? -1 : 1)).map((r) => (
+          <li key={r.id} className={r.id === ME.id ? 'me' : undefined} data-near={Math.abs(r.rank - 1 - i) === 1} style={{ transform: `translateY(${(r.rank - 1) * ROW_PX}px)` }}>
+            <b>{r.rank}</b>
+            <i style={{ background: r.color }} />
+            <Name name={r.name} />
+            <span className="gap" data-testid={`gap-${r.id}`}>{r.id === ME.id ? '' : <Digits text={formatGap(r.gapS)} />}</span>
+          </li>
+        ))}
+      </ol>
       {ahead && (
-        <p className="draft" data-on={draft > 0.05}>
-          {draft > 0.05 ? `風よけ中　空気抵抗 −${Math.round(draft * 100)}%` : '前の人の後ろにつくと楽になります'}
-        </p>
+        <div className="draft" data-on={draft > 0.05}>
+          <span>風よけ</span>
+          <div><i style={{ width: `${(draft / DRAFT_MAX) * 100}%` }} /></div>
+          <span>{draft > 0.05 ? `抵抗 −${Math.round(draft * 100)}%` : ahead.gapM < 100 ? `前まで ${Math.ceil(ahead.gapM)} m` : '前が遠い'}</span>
+        </div>
       )}
-      <details>
-        <summary>全員の順位</summary>
-        <ol>
-          {list.map((r) => (
-            <li key={r.id} className={r.id === ME.id ? 'me' : undefined}>
-              <Dot color={r.color} />
-              <span>{r.name}</span>
-              <span className="gap">{r.id === ME.id ? '' : `${r.gapM >= 0 ? '前' : '後'} ${Math.abs(r.gapM).toFixed(0)} m`}</span>
-            </li>
-          ))}
-        </ol>
-      </details>
     </div>
   )
 }
 
-export function Banner({ title, detail, kind }: Omit<Announcement, 'kind'> & { kind: Announcement['kind'] | 'go' }) {
+export type BannerProps = Omit<Announcement, 'kind'> & { kind: Announcement['kind'] | 'go' }
+
+export function Banner({ title, detail, kind }: BannerProps) {
   return (
     <div className="banner" data-kind={kind} role="status" data-testid="banner">
       <strong>{title}</strong>
@@ -83,7 +86,7 @@ export function RaceResults({ list }: { list: RaceResult[] }) {
           {list.map((r) => (
             <tr key={r.id} className={r.id === ME.id ? 'me' : undefined}>
               <td>{r.rank}</td>
-              <td><Dot color={r.color} />{r.name}</td>
+              <td><Dot color={r.color} /><Name name={r.name} /></td>
               <td>{formatTime(r.timeS)}</td>
               <td>{r.id === ME.id ? '' : `${r.timeS >= me.timeS ? '+' : '−'}${Math.abs(r.timeS - me.timeS).toFixed(1)} 秒`}</td>
               <td>{Math.round(r.averageW)} W</td>
@@ -95,7 +98,7 @@ export function RaceResults({ list }: { list: RaceResult[] }) {
   )
 }
 
-const CONFETTI = ['#d7ff3e', '#38d5ff', '#ff6a3d', '#ffd23f', '#ffffff']
+const CONFETTI = ['#d7ff3e', '#38c6ff', '#ff8a3d', '#ffd23f', '#ffffff']
 
 /** 3 位以内のお祝い */
 export function Confetti() {

@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { RIVALS } from '../ride/race'
 import type { Route } from '../route/route'
+import { lookOf } from '../scene/rider'
 import { RIVAL, WEIGHT, parseRival, parseWeight } from './Controls'
 import { courseStats } from './events'
 import { Profile } from './Profile'
@@ -23,6 +24,19 @@ interface Props {
 }
 
 const RIVAL_STEP_W = 5
+
+/** 走行中の姿と同じ色と背番号のジャージ */
+function Jersey({ id, color }: { id: string; color: string }) {
+  const look = lookOf(id)
+  return (
+    <svg className="jersey" viewBox="0 0 48 44" aria-hidden>
+      <path d="M14 3 2 12l6 10 5-3v23h22V19l5 3 6-10L34 3c-2 4-18 4-20 0Z" fill={color} />
+      <path d="m2 12 6 10 3-1.8-6-10.4ZM46 12l-6 10-3-1.8 6-10.4ZM13 38h22v4H13Z" fill={look.trim} />
+      <path d="M16 14h16v17H16Z" fill="#f2f1ec" />
+      <text x="24" y="27.5" textAnchor="middle">{look.number}</text>
+    </svg>
+  )
+}
 
 export function StartScreen(p: Props) {
   const { route } = p
@@ -54,8 +68,9 @@ export function StartScreen(p: Props) {
         )}
         {race && (
           <ul className="lineup" aria-label="対戦相手（コンピューター）">
-            {RIVALS.map((r) => (
-              <li key={r.name} style={{ borderColor: r.color }}>
+            {RIVALS.map((r, i) => (
+              <li key={r.name}>
+                <Jersey id={`cpu${i + 1}`} color={r.color} />
                 <b>{r.name}</b>
                 {r.trait}
               </li>

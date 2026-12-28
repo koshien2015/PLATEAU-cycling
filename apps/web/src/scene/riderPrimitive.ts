@@ -1,5 +1,6 @@
 import {
   Appearance,
+  BlendingState,
   BoundingSphere,
   Cartesian2,
   Cartesian3,
@@ -21,7 +22,7 @@ import {
 } from 'cesium'
 import { gradeAt, headingAt, positionAt, type Route } from '../route/route'
 import { moveM } from './road'
-import { PART, RIDER, riderMesh } from './rider'
+import { PART, RIDER, lookOf, riderMesh } from './rider'
 
 const glsl = (v: number) => v.toFixed(4)
 const vec3 = (v: readonly number[]) => `vec3(${v.map(glsl).join(', ')})`
@@ -35,13 +36,13 @@ const VERTEX = `
   in float batchId;
   uniform float u_crank;
   uniform float u_wheel;
-  out vec3 v_color;
+  out vec4 v_color;
   vec3 spin(vec3 p, vec2 center, float a) {
     vec2 d = p.yz - center;
     return vec3(p.x, center + vec2(d.x * cos(a) + d.y * sin(a), d.y * cos(a) - d.x * sin(a)));
   }
   void main() {
-    v_color = color.rgb;
+    v_color = color;
     vec3 p = position3DHigh + position3DLow;
     float kind = part.x, side = part.y;
     float a = u_crank + (side > 0.0 ? 0.0 : 3.14159265);
@@ -67,13 +68,19 @@ const VERTEX = `
       vec3 to = kind > ${PART.shin - 0.5} ? ankle : knee;
       vec2 dir = normalize(to.yz - from.yz);
       p = mix(from, to, p.z) + vec3(p.x, vec2(-dir.y, dir.x) * p.y);
+    } else {
+      // ペダルを踏む側へ、上半身がわずかに揺れる
+      p.x += sin(u_crank) * 0.016 * smoothstep(1.0, 1.45, p.z);
     }
     vec3 eye = (vec3(0.0) - czm_encodedCameraPositionMCHigh) + (p - czm_encodedCameraPositionMCLow);
     gl_Position = czm_modelViewProjectionRelativeToEye * vec4(eye, 1.0);
   }`
 const FRAGMENT = `
-  in vec3 v_color;
-  void main() { out_FragColor = vec4(v_color, 1.0); }`
+  in vec4 v_color;
+  void main() {
+    if (v_color.a < 0.01) discard;
+    out_FragColor = v_color;
+  }`
 
 export interface RiderView {
   id: string
@@ -94,10 +101,10 @@ interface Entry {
   label: Label | null
 }
 
-function createPrimitive(color: string): Omit<Entry, 'label'> {
-  const { vertices } = riderMesh(color)
+function createPrimitive(id: string, color: string): Omit<Entry, 'label'> {
+  const { vertices } = riderMesh(color, lookOf(id))
   const positions = new Float64Array(vertices.flatMap((v) => [...v.at]))
-  const colors = new Uint8Array(vertices.flatMap((v) => [...v.color.map((c) => Math.min(255, Math.round(c * 255))), 255]))
+  const colors = new Uint8Array(vertices.flatMap((v) => [...v.color.map((c) => Math.min(255, Math.round(c * 255))), Math.round(v.alpha * 255)]))
   const attributes = new GeometryAttributes() as GeometryAttributes & { part?: GeometryAttribute }
   attributes.position = new GeometryAttribute({ componentDatatype: ComponentDatatype.DOUBLE, componentsPerAttribute: 3, values: positions })
   attributes.color = new GeometryAttribute({ componentDatatype: ComponentDatatype.UNSIGNED_BYTE, componentsPerAttribute: 4, normalize: true, values: colors })
@@ -109,7 +116,8 @@ function createPrimitive(color: string): Omit<Entry, 'label'> {
   const appearance = new Appearance({
     translucent: false,
     closed: false,
-    renderState: { depthTest: { enabled: true } },
+    // 影だけが半透明。路面は選手より先に描かれるので、不透明な物と同じ順番のまま重ねられる
+    renderState: { depthTest: { enabled: true }, blending: BlendingState.ALPHA_BLEND },
     vertexShaderSource: VERTEX,
     fragmentShaderSource: FRAGMENT,
   })
@@ -152,13 +160,14 @@ export function createRiders(scene: Scene, route: Route) {
     labels.add({
       position: Cartesian3.ZERO,
       text: name,
-      font: '600 30px system-ui, "Hiragino Sans", "Yu Gothic UI", sans-serif',
+      font: '600 28px system-ui, "Hiragino Sans", "Yu Gothic UI", sans-serif',
       scale: 0.5,
-      style: LabelStyle.FILL_AND_OUTLINE,
+      style: LabelStyle.FILL,
       fillColor: Color.WHITE,
-      outlineColor: Color.fromCssColorString('#1d2a33'),
-      outlineWidth: 6,
-      pixelOffset: new Cartesian2(0, -4),
+      showBackground: true,
+      backgroundColor: Color.fromCssColorString('#080d16').withAlpha(0.72),
+      backgroundPadding: new Cartesian2(14, 8),
+      pixelOffset: new Cartesian2(0, -6),
       horizontalOrigin: 0,
       verticalOrigin: 1,
       scaleByDistance: new NearFarScalar(8, 1, 60, 0.6),
@@ -176,7 +185,7 @@ export function createRiders(scene: Scene, route: Route) {
       for (const r of riders) {
         let e = entries.get(r.id)
         if (!e) {
-          e = { ...createPrimitive(r.color), label: r.name ? addLabel(r.name) : null }
+          e = { ...createPrimitive(r.id, r.color), label: r.name ? addLabel(r.name.replace(/^CPU /, '')) : null }
           scene.primitives.add(e.primitive)
           entries.set(r.id, e)
         }

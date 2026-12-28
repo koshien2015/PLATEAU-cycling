@@ -37,6 +37,9 @@ test('mock で開始・停止・再開・一時停止・終了ができる', asy
   await id(page, 'resume').click()
   await moved(page, Number.parseFloat(paused!))
 
+  // 走行中に誤って触れて終わらないよう、終了は一時停止の画面にだけある
+  await expect(id(page, 'end')).toHaveCount(0)
+  await id(page, 'pause').click()
   await id(page, 'end').click()
   await expect(id(page, 'result')).toContainText('終了')
   await expect(id(page, 'result')).toContainText(/\d\.\d\d\s*km/)
@@ -177,7 +180,7 @@ test('描画がエラーで止まったら、一時停止して知らせる', as
   await moved(page, 0)
   await page.evaluate(() => Object.assign(window, { breakDraw: true }))
   await expect(page.getByRole('alert')).toContainText('描画が中断しました')
-  await expect(id(page, 'resume')).toBeDisabled()
+  await expect(id(page, 'resume')).toHaveCount(0)
 })
 
 test('操作できるものはすべて 44px 以上', async ({ page, gateway }) => {
@@ -193,6 +196,9 @@ test('操作できるものはすべて 44px 以上', async ({ page, gateway }) 
   await check()
   await id(page, 'start').click()
   await expect(id(page, 'pause')).toBeVisible()
+  await check()
+  await id(page, 'pause').click()
+  await expect(id(page, 'resume')).toBeVisible()
   await check()
 })
 
@@ -280,6 +286,8 @@ test.describe('CPU とのレース', () => {
 
     await id(page, 'start').click()
     await expect(id(page, 'race')).toContainText('/ 6 人')
+    // 全員とのタイム差が出る
+    for (const n of [1, 2, 3, 4, 5]) await expect(id(page, `gap-cpu${n}`)).toHaveText(/^(\d+\.\d|\d+:\d\d)$/)
     await moved(page, 0)
     await id(page, 'viewpoint').click()
     await expect(id(page, 'viewpoint')).toContainText('自分の目')
@@ -294,6 +302,8 @@ test.describe('CPU とのレース', () => {
     await open(page, gateway)
     await gateway.mock(page, { powerW: 300 })
     await id(page, 'start').click()
+    await expect(id(page, 'stretch')).toContainText('頂上まで', { timeout: 60_000 })
+    await expect(id(page, 'stretch')).toContainText('ゴールまで', { timeout: 60_000 })
     await expect(id(page, 'result')).toContainText('ゴール', { timeout: 110_000 })
     await expect(id(page, 'results').locator('tr')).toHaveCount(6)
     await expect(id(page, 'results')).toContainText('CPU クライマー')

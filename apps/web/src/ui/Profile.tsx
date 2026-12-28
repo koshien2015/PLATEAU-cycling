@@ -32,6 +32,8 @@ export function Profile({ route, distanceM, rivals = [] }: { route: Route; dista
         <path className="up" d={up} />
         <path className="down" d={down} />
       </svg>
+      {distanceM !== null && <div className="past" style={{ width: place(distanceM).left }} />}
+      <div className="flag" />
       {rivals.filter((r) => r.id !== ME.id).map((r) => (
         <i key={r.id} className="rival" style={{ ...place(r.distanceM), background: r.color }} />
       ))}

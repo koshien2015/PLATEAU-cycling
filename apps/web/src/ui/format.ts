@@ -7,3 +7,9 @@ export function formatTime(seconds: number): string {
 }
 
 export const formatKm = (m: number) => (Math.floor(m / 10) / 100).toFixed(2)
+
+/** タイム差の大きさ。どちらが前かは、並び順で示す */
+export function formatGap(seconds: number): string {
+  const s = Math.abs(seconds)
+  return s < 59.95 ? s.toFixed(1) : formatTime(Math.round(s))
+}
