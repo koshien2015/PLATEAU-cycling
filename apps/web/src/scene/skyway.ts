@@ -1,4 +1,4 @@
-import { offsetM, positionAt, type LonLat, type Route } from '../route/route'
+import { gradeAt, offsetM, positionAt, type LonLat, type Route } from '../route/route'
 import { moveM } from './road'
 
 // 空中回廊の形。すべて架空の設計で、実在の構造物ではない
@@ -46,8 +46,6 @@ export function sectionAt(route: Route, s: number): Section {
   const length = Math.hypot(e, n)
   return { p: positionAt(route, s), right: [n / length, -e / length], s }
 }
-
-export const gradeAt = (route: Route, s: number) => (positionAt(route, s + 10).h - positionAt(route, s - 10).h) / 20
 
 /** 路肩の線の色で坂を知らせる。上りは橙、下りは青 */
 function gradeColor(grade: number): Rgb {

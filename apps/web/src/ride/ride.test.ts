@@ -1,25 +1,59 @@
 import { expect, test } from 'vitest'
-import { initialRide, reduceRide, stepRide, targetSpeedKph, type RideState } from './ride'
+import { initialRide, reduceRide, steadySpeedKph, stepRide, type RideState } from './ride'
 
 const routeLengthM = 1192
 const riding = reduceRide(initialRide, 'start')
-const step = (s: RideState, dtS: number, powerW: number | null) => stepRide(s, { dtS, powerW, routeLengthM })
-function run(s: RideState, seconds: number, powerW: number | null) {
-  for (let i = 0; i < Math.round(seconds * 60); i++) s = step(s, 1 / 60, powerW)
+const step = (s: RideState, dtS: number, powerW: number | null, grade = 0, riderKg = 65) =>
+  stepRide(s, { dtS, powerW, routeLengthM, grade, riderKg })
+function run(s: RideState, seconds: number, powerW: number | null, grade = 0, riderKg = 65) {
+  for (let i = 0; i < Math.round(seconds * 60); i++) s = step(s, 1 / 60, powerW, grade, riderKg)
   return s
 }
 
-test.each([[0, 0], [-5, 0], [50, 18.53], [80, 24], [120, 30], [300, 40]])('%dW → %d km/h', (w, v) =>
-  expect(targetSpeedKph(w)).toBeCloseTo(v, 1))
-test('開始前は動かない', () => expect(run(initialRide, 5, 80)).toEqual(initialRide))
-test('80W で前進し 24km/h に収束', () => {
-  const s = run(riding, 20, 80)
-  expect(s.speedKph).toBeCloseTo(24, 1)
-  expect(s.distanceM).toBeGreaterThan(60)
+// 平地・無風・ブラケット姿勢・車体と荷物 9kg の公開されている表（README の「速度の決め方」）。50 / 60 / 70 / 80kg
+test.each([
+  [20, [51, 53, 56, 58]],
+  [25, [89, 92, 95, 98]],
+  [30, [143, 147, 151, 155]],
+  [35, [218, 223, 227, 231]],
+])('平地 %dkm/h に必要なパワーが表と合う', (kph, watts) =>
+  watts.forEach((w, i) => expect(Math.abs(steadySpeedKph(w, 50 + i * 10, 0) - kph)).toBeLessThan(0.3)))
+test('上りは遅く、重いほど遅い。下りは速い', () => {
+  const at = (grade: number, kg = 65) => steadySpeedKph(80, kg, grade)
+  expect(at(0.03)).toBeLessThan(at(0) - 4)
+  expect(at(0.03, 80)).toBeLessThan(at(0.03, 50) - 1.5)
+  expect(at(-0.03)).toBeGreaterThan(at(0) + 4)
+  expect(at(0.055)).toBeGreaterThan(10)
+  expect(steadySpeedKph(0, 65, 0)).toBe(0)
 })
-test('0W で 12 秒以内に完全停止', () => expect(run(run(riding, 20, 80), 12, 0).speedKph).toBe(0))
-test('途絶(null)で減速・停止し、復帰しても距離が飛ばない', () => {
-  const stopped = run(run(riding, 20, 80), 12, null)
+test('開始前は動かない', () => expect(run(initialRide, 5, 80)).toEqual(initialRide))
+test('こぎ続けると、その坂とパワーでの速さに落ち着く', () => {
+  const long = (s: RideState, w: number, grade: number) => {
+    for (let i = 0; i < 120 * 60; i++) s = { ...step(s, 1 / 60, w, grade), distanceM: 0 }
+    return s.speedKph
+  }
+  expect(long(riding, 80, 0)).toBeCloseTo(steadySpeedKph(80, 65, 0), 1)
+  expect(long(riding, 80, 0.04)).toBeCloseTo(steadySpeedKph(80, 65, 0.04), 1)
+  expect(long(riding, 400, -0.055)).toBeLessThanOrEqual(60)
+})
+test('走り出して 10 秒で 12km/h を超え、勢いは上りに入ってもすぐには消えない', () => {
+  expect(run(riding, 10, 80).speedKph).toBeGreaterThan(12)
+  const fast = run(riding, 60, 80)
+  expect(run(fast, 3, 80, 0.05).speedKph).toBeGreaterThan(steadySpeedKph(80, 65, 0.05) + 3)
+})
+test('足を止めると、平地では 18 秒以内に止まり、下りでは転がり続ける', () => {
+  const moving = run(riding, 60, 80)
+  expect(run(moving, 3, 0).speedKph).toBeGreaterThan(10)
+  expect(run(moving, 18, 0).speedKph).toBe(0)
+  expect(run(moving, 18, 0, -0.04).speedKph).toBeGreaterThan(10)
+})
+test('上り坂で止まっても、後ろへは下がらない', () => {
+  const s = run(run(riding, 20, 80), 30, 0, 0.05)
+  expect(s.speedKph).toBe(0)
+  expect(run(s, 5, 0, 0.05).distanceM).toBe(s.distanceM)
+})
+test('途絶(null)では下りでも止まり、復帰しても距離が飛ばない', () => {
+  const stopped = run(run(riding, 60, 80), 15, null, -0.05)
   expect(stopped.speedKph).toBe(0)
   expect(step(stopped, 1 / 60, 80).distanceM - stopped.distanceM).toBeLessThan(0.1)
 })

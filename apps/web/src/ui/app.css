@@ -90,7 +90,14 @@ button:disabled { opacity: 0.45; }
   align-items: stretch;
 }
 .hud { padding: 10px 16px 12px; border-radius: 16px; background: var(--panel); }
-.metrics { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
+.metrics { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+.profile { position: relative; height: 40px; margin-top: 4px; }
+.profile svg { display: block; width: 100%; height: 100%; }
+.profile path { fill: #b9ccc8; }
+.profile i { position: absolute; width: 14px; height: 14px; margin: -7px; border: 3px solid #fff; border-radius: 50%; background: #c4501b; box-shadow: 0 0 3px #0008; }
+.fields { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 12px; }
+.fields select, .fields input { width: 100%; }
+.dialog .fields + p { margin-top: -8px; }
 .metric { display: grid; }
 .metric-label { font-size: 14px; white-space: nowrap; }
 .metric-value { font-size: 32px; font-weight: 650; line-height: 1.15; font-variant-numeric: tabular-nums; white-space: nowrap; }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { initialRide, reduceRide, stepRide, type RideAction, type RideState } from '../ride/ride'
+import { gradeAt, type Route } from '../route/route'
 import type { RideScene } from '../scene/scene'
 import type { TelemetryClient, TelemetryView } from '../telemetry/client'
 
@@ -15,10 +16,17 @@ export interface RideSnapshot {
 
 const noView: TelemetryView = { link: 'connecting', latest: null, powerW: null, heartRateBpm: null, cadenceRpm: null }
 
+export interface Course {
+  route: Route
+  laps: number
+  riderKg: number
+}
+
 /** 毎フレームの計算は ref で行い、React には 1 秒に 4 回だけ渡す。 */
-export function useRideLoop(scene: RideScene | null, client: TelemetryClient | null, routeLengthM: number) {
+export function useRideLoop(scene: RideScene | null, client: TelemetryClient | null, course: Course | null) {
   const ride = useRef(initialRide)
   const pauseReason = useRef<PauseReason | null>(null)
+  const { route = null, laps = 1, riderKg = 0 } = course ?? {}
   const [snapshot, setSnapshot] = useState<RideSnapshot>({ ride: initialRide, view: noView, pauseReason: null })
 
   const publish = useCallback(() => {
@@ -45,7 +53,13 @@ export function useRideLoop(scene: RideScene | null, client: TelemetryClient | n
       const view = client?.view() ?? noView
       if (view.link === 'unauthorized' || view.link === 'busy') act('pause', 'auth')
       const before = ride.current.phase
-      ride.current = stepRide(ride.current, { dtS, powerW: view.powerW, routeLengthM })
+      if (route) {
+        ride.current = stepRide(ride.current, {
+          dtS, powerW: view.powerW, riderKg,
+          routeLengthM: route.lengthM * laps,
+          grade: gradeAt(route, ride.current.distanceM),
+        })
+      }
       scene?.setProgress(ride.current.distanceM, Math.min(Math.max(dtS, 0), 0.25))
       if (now - published >= PUBLISH_MS || before !== ride.current.phase) {
         published = now
@@ -54,7 +68,7 @@ export function useRideLoop(scene: RideScene | null, client: TelemetryClient | n
       handle = requestAnimationFrame(frame)
     })
     return () => cancelAnimationFrame(handle)
-  }, [scene, client, routeLengthM, act, publish])
+  }, [scene, client, route, laps, riderKg, act, publish])
 
   useEffect(() => {
     const onVisibility = () => {

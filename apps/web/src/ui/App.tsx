@@ -3,7 +3,7 @@ import { availableRoutes } from '../route/catalog'
 import { createRideScene, type Quality, type RideScene, type SceneStatus } from '../scene/scene'
 import { createTelemetryClient, openSession, type TelemetryClient, type TelemetryView } from '../telemetry/client'
 import { ConnectCode } from './ConnectCode'
-import { QualitySelect, loadQuality, saveQuality } from './Controls'
+import { QualitySelect, WEIGHT, loadQuality, loadWeight, parseWeight, saveQuality, saveWeight } from './Controls'
 import { formatKm, formatTime } from './format'
 import { Hud } from './Hud'
 import { MockPanel } from './MockPanel'
@@ -61,7 +61,13 @@ export function App() {
   const [graphicsLost, setGraphicsLost] = useState(false)
   const [client, setClient] = useState<TelemetryClient | null>(null)
 
-  const { ride, view, pauseReason, act } = useRideLoop(scene, client, route?.lengthM ?? 1)
+  const [laps, setLaps] = useState(1)
+  const [weight, setWeight] = useState(() => String(loadWeight()))
+  const riderKg = parseWeight(weight)
+
+  const { ride, view, pauseReason, act } = useRideLoop(
+    scene, client, route ? { route, laps: route.kind === 'sky' ? laps : 1, riderKg: riderKg ?? WEIGHT.initial } : null,
+  )
   useWakeLock(ride.phase === 'riding')
 
   useEffect(() => {
@@ -157,7 +163,7 @@ export function App() {
       {ride.phase === 'idle' && view.link !== 'unauthorized' && !graphicsLost && (
         <div className="panel dialog">
           <h1>{route.name}</h1>
-          <p>{formatKm(route.lengthM)} km。バイクの負荷は本体で調整してください。</p>
+          <p>{(route.lengthM / 1000).toFixed(1)} km。バイクの負荷は本体で調整してください。</p>
           <p className="note">
             {route.kind === 'sky'
               ? '空中回廊は架空の道で、実際にはありません。建物の形は PLATEAU のデータで、窓と外壁の色は演出です。'
@@ -173,12 +179,45 @@ export function App() {
               </select>
             </label>
           )}
+          <div className="fields">
+            {route.kind === 'sky' && (
+              <label>
+                周回
+                <select value={laps} onChange={(e) => setLaps(Number(e.target.value))} data-testid="laps">
+                  {[1, 2, 3].map((n) => (
+                    <option key={n} value={n}>{n} 周（{((route.lengthM * n) / 1000).toFixed(1)} km）</option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <label>
+              体重 (kg)
+              <input
+                type="number"
+                inputMode="decimal"
+                min={WEIGHT.min}
+                max={WEIGHT.max}
+                value={weight}
+                data-testid="weight"
+                onChange={(e) => {
+                  setWeight(e.target.value)
+                  const kg = parseWeight(e.target.value)
+                  if (kg !== null) saveWeight(kg)
+                }}
+              />
+            </label>
+          </div>
+          <p className={riderKg === null ? 'error' : 'note'}>
+            {riderKg === null
+              ? `体重は ${WEIGHT.min}〜${WEIGHT.max} の数字で入れてください。`
+              : '体重は速度の計算だけに使い、この端末の外へは送りません。'}
+          </p>
           {!wakeLockSupported() && (
             <p className="note">
               走行中に画面が消えないよう、iPad の「設定 → 画面表示と明るさ → 自動ロック」を長めにしてください。
             </p>
           )}
-          <button type="button" className="primary" data-testid="start" disabled={!canRide} onClick={() => act('start')}>
+          <button type="button" className="primary" data-testid="start" disabled={!canRide || riderKg === null} onClick={() => act('start')}>
             開始
           </button>
         </div>
@@ -201,7 +240,7 @@ export function App() {
       <div className="bottom">
         {riding && (
           <>
-            <Hud ride={ride} view={view} routeLengthM={route.lengthM} />
+            <Hud ride={ride} view={view} route={route} laps={route.kind === 'sky' ? laps : 1} />
             <div className="controls">
               {ride.phase === 'riding' ? (
                 <button type="button" data-testid="pause" onClick={() => act('pause')}>一時停止</button>

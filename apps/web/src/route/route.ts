@@ -149,3 +149,8 @@ export function headingAt(route: Route, s: number, lookaheadM = 12): number {
   const [east, north] = offsetM(positionAt(route, from), positionAt(route, from + lookaheadM))
   return Math.atan2(east, north)
 }
+
+/** 坂の傾き。0.03 は 3% の上り。道路のコースは高さの誤差が大きいので平地として扱う */
+export function gradeAt(route: Route, s: number): number {
+  return route.kind === 'sky' ? (positionAt(route, s + 10).h - positionAt(route, s - 10).h) / 20 : 0
+}
