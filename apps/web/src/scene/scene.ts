@@ -1,0 +1,210 @@
+import {
+  Cartesian2,
+  Cartesian3,
+  Cesium3DTileset,
+  CesiumTerrainProvider,
+  CesiumWidget,
+  Cartographic,
+  Color,
+  ImageryLayer,
+  Ion,
+  JulianDate,
+  Math as CesiumMath,
+  Rectangle,
+  UrlTemplateImageryProvider,
+} from 'cesium'
+import { headingAt, positionAt, type Route } from '../route/route'
+import { approach, approachAngle, cameraHeight } from './camera'
+import {
+  ATTRIBUTION,
+  ORTHO_MAX_LEVEL,
+  ORTHO_MIN_LEVEL,
+  ORTHO_URL,
+  TERRAIN_URL,
+  buildingsUrl,
+} from './sources'
+
+export type Quality = 'low' | 'medium' | 'high'
+export type SceneStatus =
+  | { kind: 'loading' }
+  | { kind: 'ready' }
+  | { kind: 'failed'; message: string }
+
+export interface RideScene {
+  setProgress(s: number, dtS: number): void
+  setQuality(q: Quality): void
+  /** 初期化に失敗したデータだけを取り直す */
+  retry(): void
+  onStatus(cb: (s: SceneStatus) => void): () => void
+  onContextLost(cb: () => void): () => void
+  destroy(): void
+}
+
+const MB = 1024 * 1024
+const QUALITY: Record<Quality, { resolution: number; sse: number; cache: number }> = {
+  low: { resolution: 0.6, sse: 32, cache: 128 * MB },
+  medium: { resolution: 0.8, sse: 24, cache: 256 * MB },
+  high: { resolution: 1, sse: 16, cache: 384 * MB },
+}
+const HEADING_TAU_S = 0.5
+const HEIGHT_TAU_S = 0.3
+const PITCH = CesiumMath.toRadians(-2)
+/** これ以上離れた移動は、追従させずに直接移す */
+const JUMP_M = 50
+const ROUTE_MARGIN_DEG = 0.03
+
+export function createRideScene(
+  container: HTMLElement,
+  credit: HTMLElement,
+  route: Route,
+  quality: Quality,
+): RideScene {
+  Ion.defaultAccessToken = ''
+  const attribution = document.createElement('div')
+  attribution.textContent = ATTRIBUTION
+  const cesiumCredit = document.createElement('div')
+  credit.replaceChildren(attribution, cesiumCredit)
+
+  const widget = new CesiumWidget(container, {
+    baseLayer: false,
+    scene3DOnly: true,
+    shadows: false,
+    creditContainer: cesiumCredit,
+    showRenderLoopErrors: false,
+  })
+  const { scene, camera } = widget
+  scene.screenSpaceCameraController.enableInputs = false
+  scene.globe.baseColor = Color.fromCssColorString('#8d9488')
+  scene.globe.depthTestAgainstTerrain = true
+  // 明るい日中に固定する（日本時間 11 時ごろ）
+  widget.clock.currentTime = JulianDate.fromIso8601('2026-05-15T02:00:00Z')
+  widget.clock.shouldAnimate = false
+
+  const tilesets: Cesium3DTileset[] = []
+  const statusListeners = new Set<(s: SceneStatus) => void>()
+  let current = quality
+  let destroyed = false
+  let status: SceneStatus = { kind: 'loading' }
+
+  const emit = (s: SceneStatus) => {
+    status = s
+    for (const cb of statusListeners) cb(s)
+  }
+
+  const applyQuality = () => {
+    const q = QUALITY[current]
+    widget.resolutionScale = q.resolution
+    for (const t of tilesets) {
+      t.maximumScreenSpaceError = q.sse
+      t.cacheBytes = q.cache / Math.max(1, tilesets.length)
+    }
+  }
+
+  // 走らない範囲の航空写真は取得しない
+  const lons = route.points.map((p) => p.lon)
+  const lats = route.points.map((p) => p.lat)
+  scene.imageryLayers.add(
+    new ImageryLayer(
+      new UrlTemplateImageryProvider({
+        url: ORTHO_URL,
+        minimumLevel: ORTHO_MIN_LEVEL,
+        maximumLevel: ORTHO_MAX_LEVEL,
+        rectangle: Rectangle.fromDegrees(
+          Math.min(...lons) - ROUTE_MARGIN_DEG,
+          Math.min(...lats) - ROUTE_MARGIN_DEG,
+          Math.max(...lons) + ROUTE_MARGIN_DEG,
+          Math.max(...lats) + ROUTE_MARGIN_DEG,
+        ),
+      }),
+    ),
+  )
+
+  type Loader = { name: string; load: () => Promise<void> }
+  let pending: Loader[] = [
+    {
+      name: '地形',
+      load: async () => {
+        const terrain = await CesiumTerrainProvider.fromUrl(TERRAIN_URL, { requestVertexNormals: true })
+        if (!destroyed) scene.terrainProvider = terrain
+      },
+    },
+    ...route.buildingTilesets.map((spec) => ({
+      name: '建物',
+      load: async () => {
+        const tileset = await Cesium3DTileset.fromUrl(buildingsUrl(spec))
+        if (destroyed) return tileset.destroy()
+        tilesets.push(scene.primitives.add(tileset) as Cesium3DTileset)
+        // テクスチャのない壁が空を鏡のように映さないよう、反射を切る
+        tileset.imageBasedLighting.imageBasedLightingFactor = new Cartesian2(1, 0)
+        applyQuality()
+      },
+    })),
+  ]
+
+  let loading = false
+  const loadPending = async () => {
+    if (loading || destroyed) return
+    loading = true
+    emit({ kind: 'loading' })
+    const results = await Promise.allSettled(pending.map((p) => p.load()))
+    loading = false
+    if (destroyed) return
+    pending = pending.filter((_, i) => results[i]!.status === 'rejected')
+    if (pending.length === 0) return emit({ kind: 'ready' })
+    const names = [...new Set(pending.map((p) => p.name))].join('・')
+    emit({ kind: 'failed', message: `${names}のデータを読み込めませんでした` })
+  }
+
+  const contextLostListeners = new Set<() => void>()
+  const onLost = () => contextLostListeners.forEach((cb) => cb())
+  scene.canvas.addEventListener('webglcontextlost', onLost)
+
+  let lastS = Number.NaN
+  let heading = 0
+  let height = 0
+  const setProgress = (s: number, dtS: number) => {
+    const p = positionAt(route, s)
+    const targetHeading = headingAt(route, s)
+    const ground = scene.globe.getHeight(Cartographic.fromDegrees(p.lon, p.lat))
+    const targetHeight = cameraHeight(p.h, ground)
+    if (Math.abs(s - lastS) < JUMP_M) {
+      heading = approachAngle(heading, targetHeading, dtS, HEADING_TAU_S)
+      height = approach(height, targetHeight, dtS, HEIGHT_TAU_S)
+    } else {
+      heading = targetHeading
+      height = targetHeight
+    }
+    lastS = s
+    camera.setView({
+      destination: Cartesian3.fromDegrees(p.lon, p.lat, height),
+      orientation: { heading, pitch: PITCH, roll: 0 },
+    })
+  }
+
+  applyQuality()
+  setProgress(0, 0)
+  void loadPending()
+
+  return {
+    setProgress,
+    setQuality(q) {
+      current = q
+      applyQuality()
+    },
+    retry: () => void loadPending(),
+    onStatus(cb) {
+      statusListeners.add(cb)
+      cb(status)
+      return () => statusListeners.delete(cb)
+    },
+    onContextLost(cb) {
+      contextLostListeners.add(cb)
+      return () => contextLostListeners.delete(cb)
+    },
+    destroy() {
+      destroyed = true
+      scene.canvas.removeEventListener('webglcontextlost', onLost)
+      widget.destroy()
+    },
+  }
+}
