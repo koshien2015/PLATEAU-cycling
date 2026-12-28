@@ -1,3 +1,4 @@
+import { lastAt } from '../ride/ghost'
 import { ME, draftBehind, type Standing } from '../ride/race'
 import type { RideState } from '../ride/ride'
 import type { SavedRideDetail } from './api'
@@ -21,17 +22,6 @@ export interface ReplayMoment {
   /** 1 人の走行では空 */
   standings: Standing[]
   draft: number
-}
-
-/** 並んだ値の中で、v 以下の最後の位置 */
-function lastAt(values: number[], v: number): number {
-  let [lo, hi] = [0, values.length - 1]
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1
-    if (values[mid]! <= v) lo = mid
-    else hi = mid - 1
-  }
-  return lo
 }
 
 /** 保存した走行の、好きな時刻の様子を求める */

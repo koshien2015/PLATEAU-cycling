@@ -1,3 +1,4 @@
+import { ghostAt, type Ghost } from './ghost'
 import { MAX_GAP_S, initialRide, reduceRide, stepRide, type RideState } from './ride'
 
 /** 人の真後ろにいるときに減る空気抵抗の割合 */
@@ -52,7 +53,8 @@ function passedAt(trail: Trail, headM: number, clockS: number, s: number): numbe
   return from + ((to - from) * (s - i * TRAIL_M)) / Math.max(stepM, 0.01)
 }
 
-export interface Cpu {
+/** 一緒に走る相手。CPU か、過去の自分（ゴースト） */
+export interface Rival {
   id: string
   name: string
   color: string
@@ -68,10 +70,14 @@ export interface Cpu {
   joules: number
   trail: Trail
   power: Style['power']
+  /** ゴーストなら、その記録。出力の計算はせず、記録どおりに動く */
+  ghost: Ghost | null
+  /** ゴーストの、記録したケイデンス */
+  rpm: number | null
 }
 
 export interface Race {
-  cpus: Cpu[]
+  rivals: Rival[]
   baseW: number
   clockS: number
   /** 自分の横位置と、自分に効いている空気抵抗の減り */
@@ -98,17 +104,25 @@ function random(seed: number) {
   }
 }
 
-/** baseW は相手の強さ。同じくらいの平均パワーでこぐと競り合いになる */
-export function createRace(seed: number, baseW: number, riderKg: number): Race {
+/** baseW は CPU の強さで、同じくらいの平均パワーでこぐと競り合いになる。null なら CPU は走らない。ゴーストの残りの枠を CPU で補う */
+export function createRace(seed: number, baseW: number | null, riderKg: number, ghosts: Ghost[] = []): Race {
   const next = random(seed)
   // 全員が横一列で始める。自分は中央寄り
   const lanes = [-3, -1.8, 0.6, 1.8, 3].map((x) => ({ x, order: next() })).sort((a, b) => a.order - b.order)
+  const cpus = baseW === null ? [] : STYLES.slice(0, STYLES.length - ghosts.length)
+  const start = (i: number) => ({ ride: reduceRide(initialRide, 'start'), x: lanes[i]!.x, trail: [], rpm: null })
   return {
-    baseW, clockS: 0, x: -0.6, draft: 0, trail: [],
-    cpus: STYLES.map(({ name, color, weight, power }, i) => ({
-      id: `cpu${i + 1}`, name, color, kg: riderKg * weight, power, ride: reduceRide(initialRide, 'start'),
-      x: lanes[i]!.x, finishS: null, form: 0.955 + 0.09 * next(), wave: next() * 100, joules: 0, trail: [],
-    })),
+    baseW: baseW ?? 0, clockS: 0, x: -0.6, draft: 0, trail: [],
+    rivals: [
+      ...cpus.map(({ name, color, weight, power }, i): Rival => ({
+        ...start(i), id: `cpu${i + 1}`, name, color, kg: riderKg * weight, power, ghost: null,
+        finishS: null, form: 0.955 + 0.09 * next(), wave: next() * 100, joules: 0,
+      })),
+      ...ghosts.map((ghost, i): Rival => ({
+        ...start(cpus.length + i), id: ghost.id, name: ghost.name, color: ghost.color, kg: riderKg, power: () => 0, ghost,
+        finishS: ghost.timeS, form: 1, wave: 0, joules: ghost.averageW * ghost.timeS,
+      })),
+    ],
   }
 }
 
@@ -150,14 +164,23 @@ function nextLane(all: Spot[], i: number, dt: number): number {
   return Math.max(-LANE_MAX_M, Math.min(LANE_MAX_M, x))
 }
 
-/** 自分を進めたあとに呼び、CPU 全員と横位置を進める */
+/** 自分を進めたあとに呼び、相手全員と横位置を進める */
 export function stepRace(race: Race, me: RideState, { dtS, powerW, lengthM, grade }: RaceInput): void {
   if (!(dtS > 0) || dtS > MAX_GAP_S) return
   const dt = Math.min(dtS, 0.25)
   if (powerW !== null) race.clockS += dt
-  const spots: Spot[] = [{ s: me.distanceM, x: race.x }, ...race.cpus.map((c) => ({ s: c.ride.distanceM, x: c.x }))]
+  const spots: Spot[] = [{ s: me.distanceM, x: race.x }, ...race.rivals.map((c) => ({ s: c.ride.distanceM, x: c.x }))]
 
-  race.cpus.forEach((c, i) => {
+  race.rivals.forEach((c, i) => {
+    if (c.ghost) {
+      // 時計が止まっている間は、記録の同じ所で待つ
+      const { distanceM, speedKph, rpm } = ghostAt(c.ghost, race.clockS)
+      const moving = powerW !== null && speedKph > 0
+      c.ride = { ...c.ride, distanceM, speedKph: moving ? speedKph : 0, filteredPowerW: moving ? c.ghost.averageW : 0 }
+      c.rpm = rpm
+      leaveTrail(c.trail, c.ride, race.clockS)
+      return
+    }
     const at = spots[i + 1]!
     const gaps = spots.filter((o) => o !== at).map((o) => o.s - at.s)
     const draft = draftBehind(gaps)
@@ -182,12 +205,12 @@ export function stepRace(race: Race, me: RideState, { dtS, powerW, lengthM, grad
   race.draft = draftBehind(spots.slice(1).map((o) => o.s - me.distanceM))
   const lanes = spots.map((_, i) => nextLane(spots, i, dt))
   race.x = lanes[0]!
-  race.cpus.forEach((c, i) => (c.x = lanes[i + 1]!))
+  race.rivals.forEach((c, i) => (c.x = lanes[i + 1]!))
 }
 
 /** 一時停止。再開したとき、自分と同じように止まった状態から走り出す */
 export function holdRace(race: Race): void {
-  for (const c of race.cpus) c.ride = { ...c.ride, speedKph: 0, filteredPowerW: 0 }
+  for (const c of race.rivals) c.ride = { ...c.ride, speedKph: 0, filteredPowerW: 0 }
 }
 
 export interface Standing {
@@ -206,7 +229,7 @@ export const ME = { id: 'me', name: 'あなた', color: '#f4d03f' }
 
 export function standings(race: Race, me: RideState): Standing[] {
   const { clockS } = race
-  const gapS = (c: Cpu) => {
+  const gapS = (c: Rival) => {
     const at = c.ride.distanceM
     return at >= me.distanceM
       ? clockS - passedAt(c.trail, at, clockS, me.distanceM)
@@ -214,7 +237,7 @@ export function standings(race: Race, me: RideState): Standing[] {
   }
   return [
     { ...ME, distanceM: me.distanceM, gapS: 0 },
-    ...race.cpus.map((c) => ({ id: c.id, name: c.name, color: c.color, distanceM: c.ride.distanceM, gapS: gapS(c) })),
+    ...race.rivals.map((c) => ({ id: c.id, name: c.name, color: c.color, distanceM: c.ride.distanceM, gapS: gapS(c) })),
   ]
     .sort((a, b) => b.distanceM - a.distanceM)
     .map((r, i) => ({ ...r, rank: i + 1, gapM: r.distanceM - me.distanceM }))
@@ -233,16 +256,16 @@ export interface RaceResult {
 export function raceResults(
   race: Race, me: RideState, o: { lengthM: number; grade: (s: number) => number; averageW: number },
 ): RaceResult[] {
-  const rest: Race = { ...race, trail: [...race.trail], cpus: race.cpus.map((c) => ({ ...c, trail: [...c.trail] })) }
+  const rest: Race = { ...race, trail: [...race.trail], rivals: race.rivals.map((c) => ({ ...c, trail: [...c.trail] })) }
   let mine = me
-  for (let i = 0; i < 200_000 && rest.cpus.some((c) => c.finishS === null); i++) {
+  for (let i = 0; i < 200_000 && rest.rivals.some((c) => c.finishS === null); i++) {
     mine = { ...mine, distanceM: mine.distanceM + 1.5 } // 自分はゴールの先へ抜けていく
     stepRace(rest, mine, { dtS: 0.2, powerW: 0, lengthM: o.lengthM, grade: o.grade })
   }
   return [
     { ...ME, timeS: me.rideTimeS, averageW: o.averageW },
-    ...rest.cpus.map((c) => ({ id: c.id, name: c.name, color: c.color, timeS: c.finishS ?? Infinity, averageW: c.finishS ? c.joules / c.finishS : 0 })),
+    ...rest.rivals.map((c) => ({ id: c.id, name: c.name, color: c.color, timeS: c.finishS ?? Infinity, averageW: c.finishS ? c.joules / c.finishS : 0 })),
   ]
     .sort((a, b) => a.timeS - b.timeS)
-    .map((r, i) => ({ ...r, rank: i + 1 }))
+    .map((r, _, all) => ({ ...r, rank: all.findIndex((o) => o.timeS === r.timeS) + 1 }))
 }

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { MAX_GHOSTS, isGhost } from '../ride/ghost'
 import { ME } from '../ride/race'
 import { availableRoutes } from '../route/catalog'
 import { createRideScene, type Quality, type RideScene, type SceneStatus, type Viewpoint } from '../scene/scene'
@@ -12,13 +13,15 @@ import {
   saveQuality, saveRival, saveViewpoint, saveWeight,
 } from './Controls'
 import { formatKm, formatTime } from './format'
+import { GhostPicker } from './GhostPicker'
 import { History } from './History'
 import { Hud } from './Hud'
 import { MockPanel } from './MockPanel'
 import { Banner, Confetti, Countdown, RaceBoard, RaceResults, type BannerProps } from './Race'
 import { ReplayView } from './Replay'
-import { StartScreen } from './StartScreen'
+import { StartScreen, type RaceStyle } from './StartScreen'
 import { StretchCard } from './Stretch'
+import { useGhosts } from './useGhosts'
 import { useReplay } from './useReplay'
 import { useRideLoop, type PauseReason } from './useRideLoop'
 import { useWakeLock } from './useWakeLock'
@@ -40,6 +43,8 @@ const SAVING_TEXT: Record<SaveState, string> = {
 /** 開始を押してから走り出すまで。こぎ始める時間をとる */
 const COUNTDOWN_S = 5
 const BANNER_MS = 2600
+/** 画質が低のときに描く、過去の自分の人数。近い順に選ぶ */
+const GHOSTS_AT_LOW = 3
 
 /** 1 行で状態を伝える。問題がなければ null。 */
 function connectionProblem(view: TelemetryView): string | null {
@@ -90,7 +95,14 @@ export function App() {
   const riderKg = parseWeight(weight)
 
   const sky = route?.kind === 'sky'
-  const [racing, setRacing] = useState(true)
+  const [wish, setWish] = useState<RaceStyle>('cpu')
+  // CPU とのレースは空中回廊だけ
+  const style: RaceStyle = wish === 'cpu' && !sky ? 'solo' : wish
+  const [picked, setPicked] = useState<string[] | null>(null)
+  const [picking, setPicking] = useState(false)
+  const [fill, setFill] = useState(true)
+  const [showGhosts, setShowGhosts] = useState(true)
+  const [showRanks, setShowRanks] = useState(true)
   const [rival, setRival] = useState(() => String(loadRival()))
   const rivalW = parseRival(rival)
   const [viewpoint, setViewpoint] = useState<Viewpoint>(loadViewpoint)
@@ -100,16 +112,37 @@ export function App() {
   const [replayView, setReplayView] = useState<Viewpoint>('chase')
   const [gauges, setGauges] = useState(true)
 
+  const [mode, setMode] = useState<'mock' | 'ble'>()
+  const [stamp, setStamp] = useState('false false')
+  const past = useGhosts({ route, laps: sky ? laps : 1, mode, picked, wanted: style === 'ghost', stamp })
+  const cpus = !sky || style === 'solo' ? 0 : style === 'cpu' ? MAX_GHOSTS : fill ? MAX_GHOSTS - past.line.length : 0
+
   const { ride, view, pauseReason, averageW, race, saving, act } = useRideLoop(replay ? null : scene, client, route
     ? {
         route,
         laps: sky ? laps : 1,
         riderKg: riderKg ?? WEIGHT.initial,
-        rivalW: sky && racing ? (rivalW ?? RIVAL.initial) : null,
+        rivalW: cpus > 0 ? (rivalW ?? RIVAL.initial) : null,
+        ghosts: past.ghosts,
+        ghostsShown: !showGhosts ? 0 : quality === 'low' ? GHOSTS_AT_LOW : MAX_GHOSTS,
         viewpoint: sky ? viewpoint : 'eye',
       }
     : null)
   const replaying = useReplay(scene, route ?? null, replay, replayView, mapStatus.kind === 'ready')
+  const latestMode = view.latest?.mode
+  useEffect(() => {
+    if (latestMode) setMode(latestMode)
+  }, [latestMode])
+  // 走行が増えたり減ったりしたら、候補を読み直す
+  useEffect(() => setStamp(`${saving === 'saved'} ${history}`), [saving, history])
+  // 今回の走行を保存したあとでも、走り出す前の自己ベストと比べる
+  const best = useRef<number | null>(null)
+  best.current = past.candidates?.[0]?.timeS ?? null
+  const [bestBefore, setBestBefore] = useState<number | null>(null)
+  const start = () => {
+    setBestBefore(best.current)
+    act('start')
+  }
   useWakeLock(ride.phase === 'riding' || replaying?.playing === true)
 
   useEffect(() => {
@@ -164,7 +197,7 @@ export function App() {
   const announcer = useRef<ReturnType<typeof createAnnouncer> | null>(null)
   useEffect(() => {
     if (ride.phase === 'idle') announcer.current = null
-    if (ride.phase !== 'riding' || route?.kind !== 'sky') return
+    if (ride.phase !== 'riding' || (route?.kind !== 'sky' && !race) || !route) return
     announcer.current ??= createAnnouncer({ lapM: route.lengthM, laps })
     const list = race?.standings ?? []
     const i = list.findIndex((r) => r.id === ME.id)
@@ -179,7 +212,7 @@ export function App() {
     const timer = setTimeout(() => {
       if (countdown > 1) return setCountdown(countdown - 1)
       setCountdown(null)
-      act('start')
+      start()
       show({ kind: 'go', title: 'GO' })
     }, 1000)
     // 画面を離れたら取り消す。戻ったときに走り出していると困る
@@ -202,7 +235,7 @@ export function App() {
     setBanner(null)
     if (finishedRace) setRival(String(loadRival()))
   }
-  const begin = () => (sky && racing ? setCountdown(COUNTDOWN_S) : act('start'))
+  const begin = () => (style === 'solo' ? start() : setCountdown(COUNTDOWN_S))
 
   const qualitySelect = (
     <QualitySelect
@@ -286,8 +319,15 @@ export function App() {
           routes={routes}
           route={route}
           onRoute={setRouteId}
-          racing={racing}
-          onRacing={setRacing}
+          style={style}
+          onStyle={setWish}
+          line={past.line}
+          ghostState={past.state}
+          onRetryGhosts={past.retry}
+          onPickGhosts={() => setPicking(true)}
+          fill={fill}
+          onFill={setFill}
+          cpus={cpus}
           laps={laps}
           onLaps={setLaps}
           weight={weight}
@@ -320,6 +360,14 @@ export function App() {
           />
         </div>
       )}
+      {picking && ride.phase === 'idle' && view.link !== 'unauthorized' && past.candidates && (
+        <div className="pause-screen">
+          <GhostPicker
+            candidates={past.candidates} initial={past.line.map((g) => g.ride.id)}
+            onDone={(ids) => { setPicked(ids); setPicking(false) }} onClose={() => setPicking(false)}
+          />
+        </div>
+      )}
       {replay && replaying && (
         <ReplayView
           saved={replay} route={route} climbs={climbs} control={replaying}
@@ -338,10 +386,13 @@ export function App() {
             <li><b>{formatTime(ride.rideTimeS)}</b></li>
             <li>平均 <b>{Math.round(averageW)}</b> W</li>
           </ul>
+          {ride.phase === 'finished' && bestBefore !== null && ride.rideTimeS < bestBefore && (
+            <p className="new-best" data-testid="new-best">自己ベストを {(bestBefore - ride.rideTimeS).toFixed(1)} 秒更新</p>
+          )}
           {saving && <p className={saving === 'failing' ? 'error' : 'note'} role="status" data-testid="saving">{SAVING_TEXT[saving]}</p>}
           <div className="choices">
             <button type="button" onClick={toStart}>最初に戻る</button>
-            <button type="button" className="primary" disabled={!canRide} onClick={() => { toStart(); begin() }}>もう一度走る</button>
+            <button type="button" className="primary" disabled={!canRide || (style === 'ghost' && past.state !== 'ready')} onClick={() => { toStart(); begin() }}>もう一度走る</button>
           </div>
         </div>
       )}
@@ -352,16 +403,24 @@ export function App() {
             <h2>{pauseReason === 'auth' && view.link === 'open' ? '接続しました。再開できます' : PAUSE_TEXT[pauseReason]}</h2>
             <button type="button" className="primary" data-testid="resume" disabled={!canRide} onClick={() => act('resume')}>再開</button>
             {qualitySelect}
+            {race && (
+              <div className="choices">
+                <button type="button" aria-pressed={showRanks} data-testid="show-ranks" onClick={() => setShowRanks(!showRanks)}>順位表</button>
+                {race.standings.some((r) => isGhost(r.id)) && (
+                  <button type="button" aria-pressed={showGhosts} data-testid="show-ghosts" onClick={() => setShowGhosts(!showGhosts)}>過去の自分</button>
+                )}
+              </div>
+            )}
             <button type="button" data-testid="end" onClick={() => act('end')}>走行を終了</button>
           </div>
         </div>
       )}
 
       {stretch && <StretchCard key={`${stretch.kind}${stretch.from}`} route={route} stretch={stretch} />}
-      {riding && race && <RaceBoard list={race.standings} draft={race.draft} />}
+      {riding && race && showRanks && <RaceBoard list={race.standings} draft={race.draft} />}
 
       <div className="bottom" data-riding={riding || (replaying !== null && gauges)}>
-        {riding && <Hud ride={ride} view={view} mock={mock} route={route} laps={sky ? laps : 1} rivals={race?.standings ?? []} rivalW={race ? rivalW : null} />}
+        {riding && <Hud ride={ride} view={view} mock={mock} route={route} laps={sky ? laps : 1} rivals={race?.standings ?? []} rivalW={race && cpus > 0 ? rivalW : null} />}
         {replay && replaying && gauges && (
           <Hud
             ride={replaying.moment.ride} view={replaying.moment} mock={replay.mode === 'mock'} route={route} laps={replay.laps}

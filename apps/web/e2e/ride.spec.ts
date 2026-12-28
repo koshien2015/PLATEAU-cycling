@@ -1,5 +1,10 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Page } from '@playwright/test'
+import { loadRoute } from '../src/route/route'
 import { expect, test, type Gateway } from './fixtures'
+
+const SAMPLE_SKY = loadRoute(JSON.parse(readFileSync(join(import.meta.dirname, '../../../data/routes/sample-sky.geojson'), 'utf8')))
 
 const id = (page: Page, name: string) => page.getByTestId(name)
 const num = async (page: Page, name: string) => Number.parseFloat((await id(page, name).textContent()) ?? '')
@@ -321,6 +326,84 @@ test.describe('CPU とのレース', () => {
     expect(Math.abs(Number(await id(page, 'rival').inputValue()) - 300)).toBeLessThan(30)
     await id(page, 'start').click()
     await expect(id(page, 'race')).toBeVisible()
+  })
+})
+
+test.describe('過去の自分とのレース', () => {
+  const open = async (page: Page, gateway: Gateway) => {
+    await page.goto(gateway.url.replace('route=sample&', 'route=sample-sky&'))
+    await expect(id(page, 'start')).toBeEnabled()
+  }
+  /** 一定の速さで走った記録を PC に入れる */
+  const past = async (page: Page, gateway: Gateway, n: number, mps: number, status = 'finished') => {
+    const { lengthM, version } = SAMPLE_SKY
+    const timeS = lengthM / mps
+    const samples = Array.from({ length: Math.ceil(timeS) }, (_, i) => ({
+      elapsedS: i, timeS: i, distanceM: i * mps, speedKph: mps * 3.6, powerW: 80, heartRateBpm: 120, cadenceRpm: 75, x: 0, others: [],
+    }))
+    const res = await page.request.put(`${gateway.origin}/api/rides/${String(n).repeat(32)}`, {
+      headers: { Origin: gateway.origin },
+      data: {
+        startedAtMs: Date.now() - n * 86_400_000, routeId: 'sample-sky', routeVersion: version, lengthM, laps: 1, speedModel: 3, rivalW: null,
+        rivals: [], first: 0, samples, end: { status, timeS, distanceM: lengthM, averageW: 80, results: null },
+      },
+    })
+    expect(res.status()).toBe(204)
+  }
+
+  test('記録がなければ知らせ、あれば選んだ自分と走り、更新を知らせる', async ({ page, gateway }) => {
+    test.setTimeout(170_000)
+    await open(page, gateway)
+    await id(page, 'style-ghost').click()
+    await expect(id(page, 'no-ghosts')).toBeVisible()
+    await expect(id(page, 'start')).toBeEnabled()
+
+    await past(page, gateway, 1, 3)
+    await past(page, gateway, 2, 4)
+    await past(page, gateway, 3, 5, 'ended')
+    await open(page, gateway)
+    await id(page, 'style-ghost').click()
+    const ghosts = id(page, 'lineup-ghost')
+    await expect(ghosts).toHaveCount(2)
+    await expect(ghosts.first()).toContainText('自己ベスト')
+    await expect(ghosts.last()).toContainText('前回の自分')
+    await expect(id(page, 'lineup').locator('li')).toHaveCount(5)
+    await id(page, 'fill').click()
+    await expect(id(page, 'lineup').locator('li')).toHaveCount(2)
+
+    await id(page, 'pick-ghosts').click()
+    await expect(id(page, 'ghost-choice')).toHaveCount(2)
+    await id(page, 'ghost-choice').last().click()
+    for (const el of await id(page, 'ghost-picker').locator('button').all()) {
+      expect((await el.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+    }
+    await id(page, 'ghost-done').click()
+    await expect(ghosts).toHaveCount(1)
+
+    await gateway.mock(page, { powerW: 300 })
+    await id(page, 'start').click()
+    await expect(id(page, 'race')).toContainText('/ 2 人')
+    await expect(id(page, 'race')).toContainText('自己ベスト')
+    await expect(id(page, 'gap-ghost1')).toHaveText(/^(\d+\.\d|\d+:\d\d)$/)
+    await moved(page, 0)
+    await id(page, 'pause').click()
+    await id(page, 'show-ghosts').click()
+    await id(page, 'show-ranks').click()
+    await id(page, 'resume').click()
+    await expect(id(page, 'race')).toHaveCount(0)
+
+    await expect(id(page, 'result')).toContainText('ゴール', { timeout: 110_000 })
+    await expect(id(page, 'results').locator('tr')).toHaveCount(2)
+    await expect(id(page, 'new-best')).toBeVisible()
+    await expect(id(page, 'saving')).toContainText('保存しました')
+    await expect(id(page, 'new-best')).toBeVisible()
+    const [saved] = await (await page.request.get(`${gateway.origin}/api/rides`)).json()
+    expect(saved).toMatchObject({ status: 'finished', rivalW: null, rivals: [{ id: 'ghost1', name: '自己ベスト' }] })
+
+    // 今の走行が、次からの候補に入る
+    await page.getByRole('button', { name: '最初に戻る' }).click()
+    await id(page, 'pick-ghosts').click()
+    await expect(id(page, 'ghost-choice')).toHaveCount(3)
   })
 })
 

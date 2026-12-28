@@ -1,18 +1,34 @@
 import { useMemo } from 'react'
+import type { GhostEntry } from '../history/ghosts'
+import { MAX_GHOSTS } from '../ride/ghost'
 import { RIVALS } from '../ride/race'
 import type { Route } from '../route/route'
 import { lookOf } from '../scene/rider'
 import { RIVAL, WEIGHT, parseRival, parseWeight } from './Controls'
 import { courseStats } from './events'
+import { formatTime } from './format'
 import { Profile } from './Profile'
 import { wakeLockSupported } from './useWakeLock'
+
+/** 誰と走るか */
+export type RaceStyle = 'cpu' | 'ghost' | 'solo'
 
 interface Props {
   routes: Route[]
   route: Route
   onRoute: (id: string) => void
-  racing: boolean
-  onRacing: (racing: boolean) => void
+  style: RaceStyle
+  onStyle: (style: RaceStyle) => void
+  /** 過去の自分の顔ぶれ */
+  line: GhostEntry[]
+  ghostState: 'loading' | 'ready' | 'failed'
+  onRetryGhosts: () => void
+  onPickGhosts: () => void
+  /** 過去の自分の、空いた枠を CPU で補う */
+  fill: boolean
+  onFill: (fill: boolean) => void
+  /** CPU が走る人数 */
+  cpus: number
   laps: number
   onLaps: (laps: number) => void
   weight: string
@@ -41,7 +57,9 @@ function Jersey({ id, color }: { id: string; color: string }) {
 export function StartScreen(p: Props) {
   const { route } = p
   const sky = route.kind === 'sky'
-  const race = sky && p.racing
+  const past = p.style === 'ghost'
+  const line = past ? p.line : []
+  const race = p.cpus + line.length > 0
   const stats = useMemo(() => courseStats(route), [route])
   const rivalW = parseRival(p.rival)
   const weightOk = parseWeight(p.weight) !== null
@@ -67,8 +85,15 @@ export function StartScreen(p: Props) {
           </>
         )}
         {race && (
-          <ul className="lineup" aria-label="対戦相手（コンピューター）">
-            {RIVALS.map((r, i) => (
+          <ul className="lineup" aria-label="対戦相手" data-testid="lineup">
+            {line.map((g) => (
+              <li key={g.id} data-testid="lineup-ghost">
+                <Jersey id={g.id} color={g.color} />
+                <b>{g.name}</b>
+                {formatTime(g.ride.timeS)}{g.ride.averageW !== null && ` ・ ${Math.round(g.ride.averageW)} W`}
+              </li>
+            ))}
+            {RIVALS.slice(0, p.cpus).map((r, i) => (
               <li key={r.name}>
                 <Jersey id={`cpu${i + 1}`} color={r.color} />
                 <b>{r.name}</b>
@@ -81,7 +106,8 @@ export function StartScreen(p: Props) {
           {sky
             ? '空中回廊は架空の道で、実際にはありません。建物の形は PLATEAU のデータで、窓と外壁の色は演出です。'
             : '建物の形は PLATEAU のデータです。窓と外壁の色、路面や白線、木と街灯は演出です。'}
-          {race && ' 相手はコンピューターが動かす架空の選手です。'}
+          {p.cpus > 0 && ' CPU の相手はコンピューターが動かす架空の選手です。'}
+          {line.length > 0 && ' 過去の自分は、記録したとおりに走ります。'}
         </p>
       </section>
 
@@ -94,13 +120,30 @@ export function StartScreen(p: Props) {
             </select>
           </label>
         )}
-        {sky && (
-          <div role="group" aria-label="走り方">
-            <span>走り方</span>
-            <div className="choices">
-              {choice('レース', p.racing, () => p.onRacing(true), 'style-race')}
-              {choice('1 人で走る', !p.racing, () => p.onRacing(false), 'style-solo')}
-            </div>
+        <div role="group" aria-label="誰と走るか">
+          <span>誰と走るか</span>
+          <div className="choices">
+            {sky && choice('CPU', p.style === 'cpu', () => p.onStyle('cpu'), 'style-race')}
+            {choice('過去の自分', past, () => p.onStyle('ghost'), 'style-ghost')}
+            {choice('1 人', p.style === 'solo', () => p.onStyle('solo'), 'style-solo')}
+          </div>
+        </div>
+        {past && p.ghostState === 'loading' && <p className="note" role="status">過去の走行を読み込んでいます…</p>}
+        {past && p.ghostState === 'failed' && (
+          <div>
+            <p className="error" role="alert">過去の走行を読み込めませんでした。PC のプログラムが古いときは、起動し直してください。</p>
+            <button type="button" onClick={p.onRetryGhosts}>もう一度読み込む</button>
+          </div>
+        )}
+        {past && p.ghostState === 'ready' && line.length === 0 && (
+          <p className="note" data-testid="no-ghosts">このコースと周回で完走した記録が、まだありません。完走すると、次から一緒に走れます。</p>
+        )}
+        {past && line.length > 0 && (
+          <div className="choices">
+            <button type="button" data-testid="pick-ghosts" onClick={p.onPickGhosts}>相手を選ぶ</button>
+            {sky && line.length < MAX_GHOSTS && (
+              <button type="button" aria-pressed={p.fill} data-testid="fill" onClick={() => p.onFill(!p.fill)}>空きを CPU で補う</button>
+            )}
           </div>
         )}
         {sky && (
@@ -112,9 +155,9 @@ export function StartScreen(p: Props) {
           </div>
         )}
         <div className="fields">
-          {race && (
+          {p.cpus > 0 && (
             <div>
-              <label htmlFor="rival">相手の強さ (W)</label>
+              <label htmlFor="rival">CPU の強さ (W)</label>
               <div className="stepper">
                 <button type="button" aria-label="弱くする" onClick={() => nudge(-RIVAL_STEP_W)}>−</button>
                 <input
@@ -133,10 +176,10 @@ export function StartScreen(p: Props) {
             />
           </label>
         </div>
-        {race && (
+        {p.cpus > 0 && (
           <p className={rivalW === null ? 'error' : 'note'}>
             {rivalW === null
-              ? `相手の強さは ${RIVAL.min}〜${RIVAL.max} の数字で入れてください。`
+              ? `CPU の強さは ${RIVAL.min}〜${RIVAL.max} の数字で入れてください。`
               : '自分の平均パワーと同じくらいで競り合いになります。完走すると、次は今回の平均に合わせます。'}
           </p>
         )}
@@ -150,7 +193,7 @@ export function StartScreen(p: Props) {
         )}
         <button
           type="button" className="primary go" data-testid="start"
-          disabled={!p.canRide || !weightOk || (race && rivalW === null)} onClick={p.onStart}
+          disabled={!p.canRide || !weightOk || (p.cpus > 0 && rivalW === null) || (past && p.ghostState !== 'ready')} onClick={p.onStart}
         >
           {race ? 'レース開始' : '走り出す'}
         </button>

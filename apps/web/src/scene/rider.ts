@@ -36,6 +36,7 @@ const LOOKS: Record<string, Look> = {
   cpu4: { trim: '#1d2a3a', pattern: 'sash', build: 0.96, number: 8 },
   cpu5: { trim: '#e9e36a', pattern: 'sides', build: 1.04, number: 52 },
 }
+// ゴーストは自分なので、同じ姿で色だけを変える
 export const lookOf = (id: string): Look => LOOKS[id] ?? LOOKS.me!
 
 // 描画のときの計算でも同じ値を使う

@@ -47,13 +47,13 @@ test('順位とタイム差は、走っていたときの表示と合う', () =>
   const live = new Map<number, ReturnType<typeof standings>>()
   for (let i = 0; i <= 120 * 20; i++) {
     if (i % 20 === 0) {
-      samples.push(at(i / 20, { timeS: me.rideTimeS, distanceM: me.distanceM, x: race.x, others: race.cpus.map((c) => [c.ride.distanceM, c.x]) }))
+      samples.push(at(i / 20, { timeS: me.rideTimeS, distanceM: me.distanceM, x: race.x, others: race.rivals.map((c) => [c.ride.distanceM, c.x]) }))
       live.set(i / 20, standings(race, me))
     }
     me = stepRide(me, { ...input, grade: 0, routeLengthM: 5000, riderKg: 65, air: 1 - race.draft })
     stepRace(race, me, { ...input, lengthM: 5000 })
   }
-  const rivals = race.cpus.map(({ id, name, color }) => ({ id, name, color }))
+  const rivals = race.rivals.map(({ id, name, color }) => ({ id, name, color }))
   const r = createReplay({ ...base, rivals, samples })
   for (const t of [30, 60, 90, 120]) {
     const [was, now] = [live.get(t)!, r.at(t).standings]

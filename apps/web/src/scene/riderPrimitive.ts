@@ -17,9 +17,11 @@ import {
   Primitive,
   PrimitiveType,
   Transforms,
+  WebGLConstants,
   type Label,
   type Scene,
 } from 'cesium'
+import { isGhost } from '../ride/ghost'
 import { gradeAt, headingAt, positionAt, type Route } from '../route/route'
 import { moveM } from './road'
 import { PART, RIDER, lookOf, riderMesh } from './rider'
@@ -77,10 +79,12 @@ const VERTEX = `
   }`
 const FRAGMENT = `
   in vec4 v_color;
+  uniform float u_alpha;
   void main() {
     if (v_color.a < 0.01) discard;
-    out_FragColor = v_color;
+    out_FragColor = vec4(v_color.rgb, v_color.a * u_alpha);
   }`
+const GHOST_ALPHA = 0.5
 
 export interface RiderView {
   id: string
@@ -96,12 +100,12 @@ export interface RiderView {
 }
 
 interface Entry {
-  primitive: Primitive
-  uniforms: { u_crank: number; u_wheel: number }
+  primitives: Primitive[]
+  uniforms: { u_crank: number; u_wheel: number; u_alpha: number }
   label: Label | null
 }
 
-function createPrimitive(id: string, color: string): Omit<Entry, 'label'> {
+function createPrimitives(id: string, color: string): Omit<Entry, 'label'> {
   const { vertices } = riderMesh(color, lookOf(id))
   const positions = new Float64Array(vertices.flatMap((v) => [...v.at]))
   const colors = new Uint8Array(vertices.flatMap((v) => [...v.color.map((c) => Math.min(255, Math.round(c * 255))), Math.round(v.alpha * 255)]))
@@ -112,31 +116,38 @@ function createPrimitive(id: string, color: string): Omit<Entry, 'label'> {
     componentDatatype: ComponentDatatype.FLOAT, componentsPerAttribute: 2,
     values: new Float32Array(vertices.flatMap((v) => [v.part, v.side])),
   })
-  const uniforms = { u_crank: 0, u_wheel: 0 }
-  const appearance = new Appearance({
-    translucent: false,
-    closed: false,
-    // 影だけが半透明。路面は選手より先に描かれるので、不透明な物と同じ順番のまま重ねられる
-    renderState: { depthTest: { enabled: true }, blending: BlendingState.ALPHA_BLEND },
-    vertexShaderSource: VERTEX,
-    fragmentShaderSource: FRAGMENT,
-  })
-  // Appearance の型にはないが、Primitive は描画のたびにここから値を読む
-  Object.assign(appearance, { uniforms })
-  const primitive = new Primitive({
-    geometryInstances: new GeometryInstance({
-      geometry: new Geometry({
-        attributes,
-        primitiveType: PrimitiveType.TRIANGLES,
-        boundingSphere: new BoundingSphere(new Cartesian3(0, 0, 0.8), 1.4),
+  const ghost = isGhost(id)
+  const uniforms = { u_crank: 0, u_wheel: 0, u_alpha: ghost ? GHOST_ALPHA : 1 }
+  const build = (depthOnly: boolean) => {
+    const appearance = new Appearance({
+      translucent: false,
+      closed: false,
+      // 影だけが半透明。路面は選手より先に描かれるので、不透明な物と同じ順番のまま重ねられる
+      renderState: {
+        depthTest: { enabled: true, func: WebGLConstants.LEQUAL },
+        ...(depthOnly ? { colorMask: { red: false, green: false, blue: false, alpha: false } } : { blending: BlendingState.ALPHA_BLEND }),
+      },
+      vertexShaderSource: VERTEX,
+      fragmentShaderSource: FRAGMENT,
+    })
+    // Appearance の型にはないが、Primitive は描画のたびにここから値を読む
+    Object.assign(appearance, { uniforms })
+    return new Primitive({
+      geometryInstances: new GeometryInstance({
+        geometry: new Geometry({
+          attributes,
+          primitiveType: PrimitiveType.TRIANGLES,
+          boundingSphere: new BoundingSphere(new Cartesian3(0, 0, 0.8), 1.4),
+        }),
       }),
-    }),
-    appearance,
-    asynchronous: false,
-    compressVertices: false,
-    allowPicking: false,
-  })
-  return { primitive, uniforms }
+      appearance,
+      asynchronous: false,
+      compressVertices: false,
+      allowPicking: false,
+    })
+  }
+  // ゴーストは先に奥行きだけを描く。体の向こう側の面が透けて重なるのを防ぐ
+  return { primitives: ghost ? [build(true), build(false)] : [build(false)], uniforms }
 }
 
 /** コース上の点での、右・前・上の向き */
@@ -154,6 +165,7 @@ function frameAt(route: Route, s: number, x: number): Matrix4 {
 /** 選手の表示。1 人を 1 回の描画命令で描く */
 export function createRiders(scene: Scene, route: Route) {
   const entries = new Map<string, Entry>()
+  let lineup = ''
   const labels = scene.primitives.add(new LabelCollection()) as LabelCollection
 
   const addLabel = (name: string) =>
@@ -176,24 +188,28 @@ export function createRiders(scene: Scene, route: Route) {
 
   return {
     update(riders: RiderView[]) {
-      for (const [id, e] of entries) {
-        if (riders.some((r) => r.id === id)) continue
-        scene.primitives.remove(e.primitive)
-        if (e.label) labels.remove(e.label)
-        entries.delete(id)
+      // 顔ぶれが変わったら全員を作り直す。ゴーストを最後に描く順番も保てる
+      const next = riders.map((r) => `${r.id} ${r.name} ${r.color}`).join('\n')
+      if (next !== lineup) {
+        lineup = next
+        for (const e of entries.values()) {
+          for (const p of e.primitives) scene.primitives.remove(p)
+          if (e.label) labels.remove(e.label)
+        }
+        entries.clear()
       }
       for (const r of riders) {
         let e = entries.get(r.id)
         if (!e) {
-          e = { ...createPrimitive(r.id, r.color), label: r.name ? addLabel(r.name.replace(/^CPU /, '')) : null }
-          scene.primitives.add(e.primitive)
+          e = { ...createPrimitives(r.id, r.color), label: r.name ? addLabel(r.name.replace(/^CPU /, '')) : null }
+          for (const p of e.primitives) scene.primitives.add(p)
           entries.set(r.id, e)
         }
-        e.primitive.show = r.visible
+        for (const p of e.primitives) p.show = r.visible
         if (e.label) e.label.show = r.visible
         if (!r.visible) continue
         const frame = frameAt(route, r.s, r.x)
-        Matrix4.clone(frame, e.primitive.modelMatrix)
+        for (const p of e.primitives) Matrix4.clone(frame, p.modelMatrix)
         e.uniforms.u_crank = r.crank % (2 * Math.PI)
         e.uniforms.u_wheel = (r.s / RIDER.wheelR) % (2 * Math.PI)
         if (e.label) e.label.position = Matrix4.multiplyByPoint(frame, new Cartesian3(0, 0.1, 1.85), new Cartesian3())

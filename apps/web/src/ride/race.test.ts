@@ -27,9 +27,9 @@ const rankOf = (r: ReturnType<typeof runRace>, avgW = 80) =>
 
 test('CPU は 5 人で、全員 CPU だと分かる名前', () => {
   const race = createRace(1, 80, 65)
-  expect(race.cpus).toHaveLength(5)
-  expect(race.cpus.every((c) => c.name.startsWith('CPU '))).toBe(true)
-  expect(new Set(race.cpus.map((c) => c.color)).size).toBe(5)
+  expect(race.rivals).toHaveLength(5)
+  expect(race.rivals.every((c) => c.name.startsWith('CPU '))).toBe(true)
+  expect(new Set(race.rivals.map((c) => c.color)).size).toBe(5)
 })
 test('後ろにつくほど楽になり、離れると効かない', () => {
   expect(draftBehind([2])).toBe(DRAFT_MAX)
@@ -73,21 +73,21 @@ test('誰が勝つかも毎回同じではない', () => {
 })
 test('センサーが途絶えたら、CPU も止まって時計も進まない', () => {
   const { race } = runRace(1, (t) => (t < 60 ? 80 : null), 80)
-  expect(race.cpus.every((c) => c.ride.speedKph === 0)).toBe(true)
+  expect(race.rivals.every((c) => c.ride.speedKph === 0)).toBe(true)
   expect(race.clockS).toBeCloseTo(60, 0)
 })
 test('一時停止から戻ったとき、CPU も止まった状態から走り出す', () => {
   const { race } = runRace(1, () => 80, 60)
-  const at = race.cpus.map((c) => c.ride.distanceM)
+  const at = race.rivals.map((c) => c.ride.distanceM)
   holdRace(race)
-  expect(race.cpus.every((c) => c.ride.speedKph === 0)).toBe(true)
-  expect(race.cpus.map((c) => c.ride.distanceM)).toEqual(at)
+  expect(race.rivals.every((c) => c.ride.speedKph === 0)).toBe(true)
+  expect(race.rivals.map((c) => c.ride.distanceM)).toEqual(at)
 })
 test('スリープ復帰の大きな間隔では、誰も進まない', () => {
   const { race, me } = runRace(1, () => 80, 30)
-  const at = race.cpus.map((c) => c.ride.distanceM)
+  const at = race.rivals.map((c) => c.ride.distanceM)
   stepRace(race, me, { dtS: 600, powerW: 80, lengthM: LENGTH, grade })
-  expect(race.cpus.map((c) => c.ride.distanceM)).toEqual(at)
+  expect(race.rivals.map((c) => c.ride.distanceM)).toEqual(at)
 })
 test('道からはみ出さず、ほとんど重ならない', () => {
   const race = createRace(3, 80, 65)
@@ -96,7 +96,7 @@ test('道からはみ出さず、ほとんど重ならない', () => {
   for (let i = 0; i < 300 / DT; i++) {
     me = stepRide(me, { dtS: DT, powerW: 80, riderKg: 65, routeLengthM: LENGTH, grade: grade(me.distanceM), air: 1 - race.draft })
     stepRace(race, me, { dtS: DT, powerW: 80, lengthM: LENGTH, grade })
-    const all = [{ s: me.distanceM, x: race.x }, ...race.cpus.map((c) => ({ s: c.ride.distanceM, x: c.x }))]
+    const all = [{ s: me.distanceM, x: race.x }, ...race.rivals.map((c) => ({ s: c.ride.distanceM, x: c.x }))]
     all.forEach((a, j) => {
       expect(Math.abs(a.x)).toBeLessThanOrEqual(3.3)
       for (const b of all.slice(j + 1)) {
@@ -122,7 +122,7 @@ test('差は、同じ地点を通った時刻の差で示す', () => {
   for (let i = 0; i < 150 / DT; i++) {
     me = stepRide(me, { dtS: DT, powerW: 80, riderKg: 65, routeLengthM: LENGTH, grade: grade(me.distanceM), air: 1 - race.draft })
     stepRace(race, me, { dtS: DT, powerW: 80, lengthM: LENGTH, grade })
-    past.push({ t: race.clockS, at: { me: me.distanceM, ...Object.fromEntries(race.cpus.map((c) => [c.id, c.ride.distanceM])) } })
+    past.push({ t: race.clockS, at: { me: me.distanceM, ...Object.fromEntries(race.rivals.map((c) => [c.id, c.ride.distanceM])) } })
   }
   const passed = (id: string, s: number) => past.find((p) => p.at[id]! >= s)!.t
   for (const r of standings(race, me)) {
