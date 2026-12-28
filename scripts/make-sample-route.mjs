@@ -1,6 +1,7 @@
-// テストと CI 用の架空ルート data/routes/sample.geojson を作る。実在の道路とは関係ない。
-import { writeFileSync } from 'node:fs'
+// テストと CI 用の架空ルート data/routes/sample.geojson と、その建物を作る。実在の道路とは関係ない。
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { resample } from './route-lib.mjs'
+import { buildingsB3dm, buildingsTileset, layoutBuildings } from './sample-buildings.mjs'
 
 const M_LAT = 1 / 111195
 const M_LON = M_LAT / Math.cos((36 * Math.PI) / 180)
@@ -14,8 +15,13 @@ writeFileSync(
     type: 'Feature',
     properties: {
       id: 'sample', version: 1, name: 'サンプルコース（架空）', heightDatum: 'ellipsoidal',
-      bridges: [], buildingTilesets: [], source: 'scripts/make-sample-route.mjs', attribution: '',
+      bridges: [], buildingTilesets: ['/sample-buildings/tileset.json'], source: 'scripts/make-sample-route.mjs', attribution: '',
     },
     geometry: { type: 'LineString', coordinates },
   }) + '\n',
 )
+
+const out = new URL('../apps/web/public/sample-buildings/', import.meta.url)
+mkdirSync(out, { recursive: true })
+writeFileSync(new URL('buildings.b3dm', out), buildingsB3dm(layoutBuildings(corners)))
+writeFileSync(new URL('tileset.json', out), JSON.stringify(buildingsTileset(140, 36, 'buildings.b3dm')) + '\n')

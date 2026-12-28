@@ -1,5 +1,4 @@
 import {
-  Cartesian2,
   Cartesian3,
   Cesium3DTileset,
   CesiumTerrainProvider,
@@ -15,6 +14,7 @@ import {
 } from 'cesium'
 import { headingAt, positionAt, type Route } from '../route/route'
 import { approach, approachAngle, cameraHeight } from './camera'
+import { createFacade, paintBuildings } from './facade'
 import {
   ATTRIBUTION,
   ORTHO_MAX_LEVEL,
@@ -120,6 +120,10 @@ export function createRideScene(
     ),
   )
 
+  const start = route.points[0]!
+  const facade = createFacade(Cartesian3.fromDegrees(start.lon, start.lat, 0))
+  scene.preRender.addEventListener(() => facade.update(camera))
+
   type Loader = { name: string; load: () => Promise<void> }
   let pending: Loader[] = [
     {
@@ -135,8 +139,8 @@ export function createRideScene(
         const tileset = await Cesium3DTileset.fromUrl(buildingsUrl(spec))
         if (destroyed) return tileset.destroy()
         tilesets.push(scene.primitives.add(tileset) as Cesium3DTileset)
-        // テクスチャのない壁が空を鏡のように映さないよう、反射を切る
-        tileset.imageBasedLighting.imageBasedLightingFactor = new Cartesian2(1, 0)
+        tileset.customShader = facade.shader
+        tileset.tileLoad.addEventListener(paintBuildings)
         applyQuality()
       },
     })),

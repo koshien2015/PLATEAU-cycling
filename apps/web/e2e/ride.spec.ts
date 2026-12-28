@@ -174,6 +174,35 @@ test('操作できるものはすべて 44px 以上', async ({ page, gateway }) 
   await check()
 })
 
+test('建物に窓のある外壁が描かれ、演出だと分かる', async ({ page, gateway }) => {
+  await page.goto(gateway.url)
+  await expect(page.getByText('窓と外壁の色は演出')).toBeVisible()
+  await startRide(page, gateway)
+  // 明るい壁と暗い窓の境目が、横 1 列に何度も現れる
+  const edges = async () => {
+    const png = (await page.screenshot()).toString('base64')
+    return page.evaluate(async (data) => {
+      const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob())
+      const canvas = new OffscreenCanvas(image.width, image.height)
+      const g = canvas.getContext('2d')!
+      g.drawImage(image, 0, 0)
+      let most = 0
+      for (let y = 100; y < image.height / 2; y += 10) {
+        const { data: px } = g.getImageData(0, y, image.width, 1)
+        let n = 0
+        for (let x = 4; x < image.width; x++) {
+          const light = (i: number) => px[i * 4]! + px[i * 4 + 1]! + px[i * 4 + 2]!
+          if (Math.abs(light(x) - light(x - 4)) > 120) n++
+        }
+        most = Math.max(most, n)
+      }
+      return most
+    }, png)
+  }
+  await expect(async () => expect(await edges()).toBeGreaterThan(40)).toPass({ timeout: 20_000 })
+  await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
 test('出典を常に表示する', async ({ page, gateway }) => {
   await startRide(page, gateway)
   await expect(page.getByText('国土交通省 Project PLATEAU')).toBeVisible()
