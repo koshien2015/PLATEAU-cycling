@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -46,8 +46,9 @@ SCAN_S = 15.0
 SETTLE_S = 1.0
 CONNECT_TIMEOUT_S = 15.0
 RETRY_S = 1.0
-# つながったまま通知が来ないときに、つなぎ直すまでの時間
-SILENT_S = 20.0
+# つながったまま通知が来ないときに、つなぎ直すまでの時間。MG03 は約 1 秒ごとに送ってくる。
+# バイクが黙っている間はレースが止まるので、短くする。心拍計は送る間隔が機種で違うので、長く待つ
+SILENT_S: dict[Kind, float] = {"bike": 5.0, "heart_rate": 20.0}
 # クランクの新しい回転がこの時間なければ、足が止まったとみなす
 CRANK_STOP_S = 2.5
 
@@ -159,13 +160,16 @@ class BleSource:
         scan: Callable[[Callable[[], set[Kind]]], Awaitable[dict[Kind, Found]]] = scan_nearest,
         connect: Callable[[Any, Callable[[], None]], Any] = _Client,
         retry_s: float = RETRY_S,
-        silent_s: float = SILENT_S,
+        silent_s: Mapping[Kind, float] = SILENT_S,
         log: Callable[[str], None] = lambda text: print(text, flush=True),
     ) -> None:
         self._scan, self._connect = scan, connect
-        self._retry_s, self._silent_s, self._log = retry_s, silent_s, log
+        self._retry_s, self._silent_s = retry_s, silent_s
+        self._log = lambda text: log(f"{time.strftime('%H:%M:%S')} {text}")
         self._state: dict[Kind, ConnState] = {"bike": "disconnected", "heart_rate": "disconnected"}
         self._last_problem = ""
+        # 切れた機器から最後に通知が届いた時刻
+        self._lost_at: dict[Kind, float] = {}
 
     @property
     def bike_state(self) -> ConnState:
@@ -231,14 +235,19 @@ class BleSource:
             self._state[kind] = "connected"
             self._last_problem = ""
             opened.set()
-            self._log(f"{LABELS[kind]}: 接続しました（{found.name}）")
+            lost_at = self._lost_at.pop(kind, None)
+            again = "" if lost_at is None else f"、{time.monotonic() - lost_at:.0f} 秒ぶり"
+            self._log(f"{LABELS[kind]}: 接続しました（{found.name}{again}）")
             last = time.monotonic()
-            while not closed.is_set() and time.monotonic() - last < self._silent_s:
+            silent_s = self._silent_s[kind]
+            while not closed.is_set() and time.monotonic() - last < silent_s:
                 try:
-                    await asyncio.wait_for(closed.wait(), min(0.5, self._silent_s))
+                    await asyncio.wait_for(closed.wait(), min(0.5, silent_s))
                 except TimeoutError:
                     pass
-            self._log(f"{LABELS[kind]}: 接続が切れました。つなぎ直します")
+            self._lost_at[kind] = last
+            reason = "接続が切れました" if closed.is_set() else "データが届かなくなりました"
+            self._log(f"{LABELS[kind]}: {reason}。つなぎ直します")
 
     def _problem(self, text: str, error: Exception) -> None:
         """同じ問題を繰り返し表示しない。"""

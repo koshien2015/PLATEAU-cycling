@@ -2,12 +2,13 @@
 
 import asyncio
 import contextlib
+import re
 from types import SimpleNamespace
 
 import pytest
 from bleak.exc import BleakError
 
-from gateway.sensors.ble import CPS, CSC, HRM, IBD, SERVICES, BikeDecoder, BleSource, Found, scan_nearest
+from gateway.sensors.ble import CPS, CSC, HRM, IBD, SERVICES, SILENT_S, BikeDecoder, BleSource, Found, scan_nearest
 
 # 58rpm・57W、足を止めた直後（速度だけ残る）
 RIDING = bytes.fromhex("6400e405740013003900")
@@ -109,7 +110,7 @@ class World:
 @contextlib.asynccontextmanager
 async def running(world, **options):
     out = []
-    source = BleSource(scan=world.scan, connect=world.connect, retry_s=0.01, log=lambda _: None, **options)
+    source = BleSource(scan=world.scan, connect=world.connect, **{"retry_s": 0.01, "log": lambda _: None, **options})
     task = asyncio.create_task(source.run(out.append))
     try:
         yield source, out
@@ -168,10 +169,36 @@ async def test_reconnects_after_disconnect_and_failed_attempts():
 
 
 async def test_silent_connection_is_renewed():
-    world = World(bike=[IBD])
-    async with running(world, silent_s=0.05) as (source, _):
+    world, messages = World(bike=[IBD]), []
+    async with running(world, silent_s={"bike": 0.05, "heart_rate": 60}, log=messages.append) as (source, _):
         await until(lambda: len(world.clients) >= 2 and source.bike_state == "connected")
         assert world.clients[0][1].closed
+    assert any("バイク: データが届かなくなりました" in m for m in messages)
+
+
+async def test_quiet_heart_rate_sensor_is_kept_when_the_bike_is_renewed():
+    world = World(bike=[IBD], heart_rate=[HRM])
+    async with running(world, silent_s={"bike": 0.05, "heart_rate": 60}):
+        await until(lambda: sum(kind == "bike" for kind, _ in world.clients) >= 3)
+        assert sum(kind == "heart_rate" for kind, _ in world.clients) == 1
+
+
+def test_silent_bike_is_renewed_within_seconds():
+    # MG03 は約 1 秒ごとに送ってくる。走行中に長く待つと、その間レースが止まる
+    assert SILENT_S["bike"] <= 5
+
+
+async def test_log_tells_when_and_how_the_connection_was_lost():
+    world, messages = World(bike=[IBD]), []
+    async with running(world, log=messages.append) as (source, _):
+        await until(lambda: source.bike_state == "connected")
+        world.client("bike").on_disconnect()
+        await until(lambda: len(world.clients) == 2 and source.bike_state == "connected")
+    first, lost, back = messages
+    assert all(re.match(r"\d\d:\d\d:\d\d ", m) for m in messages)
+    assert "接続しました" in first and "秒ぶり" not in first
+    assert "バイク: 接続が切れました" in lost
+    assert re.search(r"バイク: 接続しました（.*、\d+ 秒ぶり）", back)
 
 
 async def test_bluetooth_off_is_reported_once_and_retried():
