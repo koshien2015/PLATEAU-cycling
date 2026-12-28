@@ -18,6 +18,8 @@ export interface CrossRoad {
 }
 
 export interface Route {
+  /** street は実在の道路、sky は架空の空中回廊（周回） */
+  kind: 'street' | 'sky'
   id: string
   version: number
   name: string
@@ -30,6 +32,8 @@ export interface Route {
   bridges: Range[]
   /** 歩道の上に建物がかかる区間。進む向きの左右 */
   blocked: { left: Range[]; right: Range[] }
+  /** 空中回廊の真下の地面の高さ。points と同じ並び */
+  ground: number[]
 }
 
 const RAD = Math.PI / 180
@@ -67,6 +71,8 @@ function loadRanges(raw: unknown): Range[] {
 export function loadRoute(geojson: unknown): Route {
   const f = geojson as {
     properties?: Partial<Pick<Route, 'id' | 'version' | 'name' | 'buildingTilesets'>> & {
+      kind?: unknown
+      ground?: unknown
       crossRoads?: unknown
       bridges?: unknown
       blocked?: { left?: unknown; right?: unknown }
@@ -81,8 +87,14 @@ export function loadRoute(geojson: unknown): Route {
   if (f?.geometry?.type !== 'LineString' || !Array.isArray(coords)) {
     throw new Error('ルートが LineString ではありません')
   }
+  const sky = p.kind === 'sky'
   const points: RoutePoint[] = []
-  for (const c of coords as unknown[]) {
+  const ground: number[] = []
+  const rawGround = sky ? p.ground : []
+  if (sky && !(Array.isArray(rawGround) && rawGround.length === coords.length && rawGround.every(Number.isFinite))) {
+    throw new Error('空中回廊には、各点の地面の高さが必要です')
+  }
+  for (const [i, c] of (coords as unknown[]).entries()) {
     if (!Array.isArray(c) || c.length < 3 || !c.every(Number.isFinite)) {
       throw new Error('ルートの座標は [経度, 緯度, 高さ] の数値で指定してください')
     }
@@ -91,9 +103,13 @@ export function loadRoute(geojson: unknown): Route {
     const step = last ? Math.hypot(...offsetM(last, { lon, lat })) : 0
     if (last && step < 0.01) continue
     points.push({ lon, lat, h, s: (last?.s ?? 0) + step })
+    if (sky) ground.push((rawGround as number[])[i]!)
   }
   if (points.length < 2) throw new Error('ルートには異なる座標が 2 点以上必要です')
+  if (sky && Math.hypot(...offsetM(points[0]!, points.at(-1)!)) > 1) throw new Error('空中回廊の終わりが始まりにつながっていません（閉じていません）')
   return {
+    kind: sky ? 'sky' : 'street',
+    ground,
     id: p.id,
     version: p.version as number,
     name: p.name,
@@ -106,9 +122,13 @@ export function loadRoute(geojson: unknown): Route {
   }
 }
 
+/** 周回コースでは 1 周ごとに戻る。そうでなければ両端で止める */
+const wrap = (route: Route, s: number) =>
+  route.kind === 'sky' ? ((s % route.lengthM) + route.lengthM) % route.lengthM : Math.min(Math.max(s, 0), route.lengthM)
+
 export function positionAt(route: Route, s: number): { lon: number; lat: number; h: number } {
   const { points } = route
-  const d = Math.min(Math.max(s, 0), route.lengthM)
+  const d = wrap(route, s)
   let lo = 0
   let hi = points.length - 1
   while (hi - lo > 1) {
@@ -125,7 +145,7 @@ export function positionAt(route: Route, s: number): { lon: number; lat: number;
 
 /** 少し先の点への方位。北 0、時計回り (rad)。 */
 export function headingAt(route: Route, s: number, lookaheadM = 12): number {
-  const from = Math.min(Math.max(s, 0), route.lengthM - Math.min(1, route.lengthM / 2))
+  const from = route.kind === 'sky' ? s : Math.min(Math.max(s, 0), route.lengthM - Math.min(1, route.lengthM / 2))
   const [east, north] = offsetM(positionAt(route, from), positionAt(route, from + lookaheadM))
   return Math.atan2(east, north)
 }

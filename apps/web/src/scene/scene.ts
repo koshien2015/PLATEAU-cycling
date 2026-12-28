@@ -18,6 +18,7 @@ import { EYE_ABOVE_ROAD_M, approach, approachAngle } from './camera'
 import { createFacade, paintBuildings } from './facade'
 import { createRoad } from './roadPrimitive'
 import { createScenery } from './sceneryPrimitive'
+import { createSkyway } from './skywayPrimitive'
 import {
   ATTRIBUTION,
   ORTHO_MAX_LEVEL,
@@ -70,6 +71,8 @@ const PITCH = CesiumMath.toRadians(-2)
 /** これ以上離れた移動は、追従させずに直接移す */
 const JUMP_M = 50
 const ROUTE_MARGIN_DEG = 0.03
+/** 上からは遠くまで見える */
+const SKY_MARGIN_DEG = 0.08
 /** 始点の景色を待つ上限。過ぎたら、読み込みの途中でも走れるようにする */
 const FIRST_VIEW_LIMIT_MS = 20_000
 
@@ -128,6 +131,7 @@ export function createRideScene(
   }
 
   // 走らない範囲の航空写真は取得しない
+  const margin = route.kind === 'sky' ? SKY_MARGIN_DEG : ROUTE_MARGIN_DEG
   const lons = route.points.map((p) => p.lon)
   const lats = route.points.map((p) => p.lat)
   scene.imageryLayers.add(
@@ -137,17 +141,18 @@ export function createRideScene(
         minimumLevel: ORTHO_MIN_LEVEL,
         maximumLevel: ORTHO_MAX_LEVEL,
         rectangle: Rectangle.fromDegrees(
-          Math.min(...lons) - ROUTE_MARGIN_DEG,
-          Math.min(...lats) - ROUTE_MARGIN_DEG,
-          Math.max(...lons) + ROUTE_MARGIN_DEG,
-          Math.max(...lats) + ROUTE_MARGIN_DEG,
+          Math.min(...lons) - margin,
+          Math.min(...lats) - margin,
+          Math.max(...lons) + margin,
+          Math.max(...lats) + margin,
         ),
       }),
     ),
   )
 
   let roadPrimitive: Primitive | null = null
-  const scenery = createScenery(route)
+  const scenery = route.kind === 'sky' ? null : createScenery(route)
+  if (route.kind === 'sky') roadPrimitive = scene.primitives.add(createSkyway(route)) as Primitive
   if (scenery) widget.scene.primitives.add(scenery)
   const start = route.points[0]!
   const facade = createFacade(Cartesian3.fromDegrees(start.lon, start.lat, 0))
@@ -159,9 +164,11 @@ export function createRideScene(
       name: '地形',
       load: async () => {
         const terrain = await CesiumTerrainProvider.fromUrl(TERRAIN_URL, { requestVertexNormals: true })
-        const road = await createRoad(route, terrain)
+        // 空中回廊は地形から離れているので、切り抜きも高さ合わせもいらない
+        const road = route.kind === 'sky' ? null : await createRoad(route, terrain)
         if (destroyed) return
         scene.terrainProvider = terrain
+        if (!road) return
         scene.globe.clippingPolygons = road.clipping
         roadPrimitive = scene.primitives.add(road.primitive) as Primitive
       },

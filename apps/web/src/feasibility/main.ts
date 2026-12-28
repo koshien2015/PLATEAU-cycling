@@ -41,8 +41,10 @@ quality.onchange = () => scene.setQuality(quality.value as Quality)
 // 1 項目 4 秒（待ち時間を含めて 6 秒）、全部で約 1 分
 const params = new URLSearchParams(location.search)
 const probeMs = Number(params.get('probeMs') ?? 4000)
-// コースの計測は 32km/h で走り、約 2 分 15 秒かかる
-const probeSpeedMps = Number(params.get('probeSpeed') ?? 32) / 3.6
+// コースの計測は、道路では 32km/h で約 2 分 15 秒。回廊は 5km と長いので、
+// 実際より速い 100km/h で約 3 分にする（読み込みは実際の走行より厳しくなる）
+const sky = route.kind === 'sky'
+const probeSpeedMps = Number(params.get('probeSpeed') ?? (sky ? 100 : 32)) / 3.6
 const courseButton = el<HTMLButtonElement>('course')
 let recorder: CourseRecorder | null = null
 let renderStarted = 0
@@ -69,7 +71,7 @@ courseButton.onclick = () => {
   if (status.kind !== 'ready') return
   if (moving) move.click()
   distance = 0
-  recorder = new CourseRecorder(route.lengthM)
+  recorder = new CourseRecorder(route.lengthM, sky ? 500 : 100)
   setBusy(true)
   report.textContent = '始点から終点まで走って測定中です。画面に触らないでください'
 }

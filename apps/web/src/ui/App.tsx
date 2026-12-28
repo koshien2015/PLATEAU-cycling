@@ -158,7 +158,11 @@ export function App() {
         <div className="panel dialog">
           <h1>{route.name}</h1>
           <p>{formatKm(route.lengthM)} km。バイクの負荷は本体で調整してください。</p>
-          <p className="note">建物の形は PLATEAU のデータです。窓と外壁の色、路面や白線、木と街灯は演出です。</p>
+          <p className="note">
+            {route.kind === 'sky'
+              ? '空中回廊は架空の道で、実際にはありません。建物の形は PLATEAU のデータで、窓と外壁の色は演出です。'
+              : '建物の形は PLATEAU のデータです。窓と外壁の色、路面や白線、木と街灯は演出です。'}
+          </p>
           {routes.length > 1 && (
             <label>
               コース

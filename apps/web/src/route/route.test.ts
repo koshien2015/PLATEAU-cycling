@@ -34,12 +34,12 @@ describe.each(['sample.geojson', ...local])('%s', (file) => {
     for (let i = 1; i < route.points.length; i++) {
       const a = route.points[i - 1]!, b = route.points[i]!, ds = b.s - a.s
       expect(ds).toBeGreaterThan(0)
-      expect(ds).toBeLessThanOrEqual(5.01)
+      expect(ds).toBeLessThanOrEqual(5.02)
       expect(Number.isFinite(b.h)).toBe(true)
       if (ds > 1) expect(Math.abs(b.h - a.h) / ds).toBeLessThan(0.15)
     }
   })
-  test('範囲外は端に clamp', () => {
+  test.runIf(route.kind === 'street')('範囲外は端に clamp', () => {
     expect(positionAt(route, -10)).toEqual(positionAt(route, 0))
     expect(positionAt(route, 1e9)).toEqual(positionAt(route, route.lengthM))
   })

@@ -115,6 +115,27 @@ uv run --directory services/gateway python -m gateway.sensors.ble_cli scan
 
 道路データを取り直すときは `<id>.osm.json` と `<id>.roads.osm.json` を消してから実行します。道筋を変えたら `version` を上げてください。
 
+### 空中回廊（架空の周回コース）
+
+`data/routes/local/<コースの id>.config.json` を作り、次を実行します。下の地形と建物の高さを測り、ぶつからない高さで一周 5km の道を作ります。
+
+```json
+{
+  "id": "sky-02", "version": 1, "name": "コースの表示名",
+  "center": [139.0, 35.0], "rotationDeg": 0, "lengthM": 5000, "aboveGroundM": 36,
+  "buildingTilesets": ["<市区町村コード>-bldg-lod2-texture-2025"]
+}
+```
+
+```powershell
+node scripts/build-sky-course.mjs data/routes/local/sky-02.config.json
+pnpm --filter web build
+```
+
+空中回廊があるときは、最初に開くコースになります。
+
+### 道路のコースの注意
+
 高架やトンネルのある道は、道路と地形の高さが合わないため向きません。このコースは道案内には使えません。
 
 ## 開発

@@ -10,6 +10,7 @@ export function availableRoutes(search = location.search): Route[] {
   const all = Object.values(files).map((text) => loadRoute(JSON.parse(text)))
   const wanted = new URLSearchParams(search).get('route')
   if (wanted) return all.filter((r) => r.id === wanted)
-  const real = all.filter((r) => r.id !== 'sample')
+  // 空中回廊を先に並べ、最初に開くコースにする
+  const real = all.filter((r) => r.id !== 'sample').sort((a, b) => Number(b.kind === 'sky') - Number(a.kind === 'sky'))
   return real.length ? real : all
 }
