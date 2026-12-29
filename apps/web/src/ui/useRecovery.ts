@@ -2,15 +2,21 @@ import { useEffect, useState } from 'react'
 import { sendRecovery } from '../history/api'
 import { RETRY_MS } from '../history/recorder'
 import { RECOVERY_S, createRecovery } from '../history/recovery'
+import type { RidePhase } from '../ride/ride'
 import type { TelemetryClient } from '../telemetry/client'
 
 const MAX_TRIES = 12
 
 export type RecoveryState = { phase: 'measuring'; leftS: number } | { phase: 'saved' } | null
 
-/** ゴールしたら 1 分だけ心拍を測り続け、走行に加える。心拍計がなければ何も出さない */
-export function useRecovery(client: TelemetryClient | null, finishedRideId: string | null): RecoveryState {
+/** ゴールしたら 1 分だけ心拍を測り、走行に加える。ゴールの画面を閉じても、次に走り出すまでは続ける。心拍計がなければ何も出さない */
+export function useRecovery(client: TelemetryClient | null, phase: RidePhase, rideId: string | null): RecoveryState {
   const [state, setState] = useState<RecoveryState>(null)
+  const [finishedRideId, setFinishedRideId] = useState<string | null>(null)
+  useEffect(() => {
+    if (phase === 'finished') setFinishedRideId(rideId)
+    else if (phase === 'riding') setFinishedRideId(null)
+  }, [phase, rideId])
   useEffect(() => {
     setState(null)
     if (!client || !finishedRideId) return

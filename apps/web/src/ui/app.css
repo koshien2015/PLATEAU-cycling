@@ -411,6 +411,7 @@ button[aria-pressed='true']:focus-visible, button.primary:focus-visible { outlin
 .doubt { padding: 10px 14px; border-left: 4px solid var(--lead); background: rgb(255 255 255 / 7%); font-size: 15px; }
 .doubt b { margin-right: 10px; color: var(--lead); }
 .cooldown { font-size: 15px; }
+.cooldown.floating { position: fixed; bottom: calc(12px + env(safe-area-inset-bottom)); left: 50%; z-index: 5; margin: 0; padding: 10px 22px; background: var(--accent); color: var(--on-accent); font-weight: 700; white-space: nowrap; clip-path: var(--cut); transform: translateX(-50%); pointer-events: none; }
 
 button.danger { background: var(--final); color: #1c0503; }
 

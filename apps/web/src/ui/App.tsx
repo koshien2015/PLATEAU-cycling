@@ -138,7 +138,7 @@ export function App() {
       }
     : null)
   const player = useReplay(scene, route ?? null, replay, replaying?.fromS ?? 0, replayView, mapStatus.kind === 'ready')
-  const recovery = useRecovery(client, ride.phase === 'finished' ? rideId : null)
+  const recovery = useRecovery(client, ride.phase, rideId)
   const insights = useInsights(review !== null || saving === 'saved', `${review?.id} ${rideId} ${saving} ${recovery?.phase === 'saved'}`)
   const watch = (saved: SavedRideDetail, fromS = 0) => {
     setHistory(false)
@@ -426,7 +426,7 @@ export function App() {
           )}
           {recovery?.phase === 'measuring' && (
             <p className="cooldown" role="status" data-testid="recovery">
-              バイクに座ったまま足を止めてください。1 分で心拍がどれだけ下がるかを測っています（残り {recovery.leftS} 秒）
+              バイクに座ったまま足を止めてください。1 分で心拍がどれだけ下がるかを測っています（残り {recovery.leftS} 秒）。ほかの画面に移っても続けます。
             </p>
           )}
           {recovery?.phase === 'saved' && dropBpm !== undefined && (
@@ -447,6 +447,10 @@ export function App() {
             <button type="button" className="primary" disabled={!canRide || (style === 'ghost' && past.state !== 'ready')} onClick={() => { toStart(); begin() }}>もう一度走る</button>
           </div>
         </div>
+      )}
+
+      {recovery?.phase === 'measuring' && ride.phase === 'idle' && (
+        <p className="cooldown floating" role="status" data-testid="recovery">足を止めて、ゴール後の心拍を測っています（残り {recovery.leftS} 秒）</p>
       )}
 
       {ride.phase === 'paused' && pauseReason && view.link !== 'unauthorized' && !graphicsLost && (

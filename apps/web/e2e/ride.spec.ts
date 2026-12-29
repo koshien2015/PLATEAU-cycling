@@ -403,11 +403,13 @@ test.describe('過去の自分とのレース', () => {
 
     await expect(id(page, 'power-best')).toContainText('5秒 300 W')
 
-    // ゴールのあと 1 分の心拍を測って、走行に加える
+    // ゴールのあと 1 分の心拍は、途中で「振り返る」を押しても測り続けて、走行に加える
     await expect(id(page, 'recovery')).toContainText('足を止めて')
-    await expect(id(page, 'recovery')).toContainText('ゴール後 1 分の心拍', { timeout: 80_000 })
     await id(page, 'look-back').click()
-    await expect(id(page, 'fitness-recovery')).toContainText('112 → 112 bpm')
+    await expect(id(page, 'fitness-recovery')).toContainText('測っていません')
+    await expect(id(page, 'recovery')).toContainText('足を止めて')
+    await expect(id(page, 'fitness-recovery')).toContainText('112 → 112 bpm', { timeout: 80_000 })
+    await expect(id(page, 'recovery')).toHaveCount(0)
     await id(page, 'review-close').click()
     await id(page, 'history').getByRole('button', { name: '閉じる' }).click()
 
