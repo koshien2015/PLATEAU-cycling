@@ -336,7 +336,7 @@ test.describe('過去の自分とのレース', () => {
     await expect(id(page, 'start')).toBeEnabled()
   }
   /** 一定の速さで走った記録を PC に入れる */
-  const past = async (page: Page, gateway: Gateway, n: number, mps: number, status = 'finished') => {
+  const past = async (page: Page, gateway: Gateway, n: number, mps: number, status = 'finished', speedModel = SPEED_MODEL_VERSION) => {
     const { lengthM, version } = SAMPLE_SKY
     const timeS = lengthM / mps
     const samples = Array.from({ length: Math.ceil(timeS) }, (_, i) => ({
@@ -345,7 +345,7 @@ test.describe('過去の自分とのレース', () => {
     const res = await page.request.put(`${gateway.origin}/api/rides/${String(n).repeat(32)}`, {
       headers: { Origin: gateway.origin },
       data: {
-        startedAtMs: Date.now() - n * 86_400_000, routeId: 'sample-sky', routeVersion: version, lengthM, laps: 1, speedModel: SPEED_MODEL_VERSION, rivalW: null,
+        startedAtMs: Date.now() - n * 86_400_000, routeId: 'sample-sky', routeVersion: version, lengthM, laps: 1, speedModel, rivalW: null,
         rivals: [], first: 0, samples, end: { status, timeS, distanceM: lengthM, averageW: 80, results: null },
       },
     })
@@ -414,6 +414,35 @@ test.describe('過去の自分とのレース', () => {
     // 今の走行が、次からの候補に入る
     await id(page, 'pick-ghosts').click()
     await expect(id(page, 'ghost-choice')).toHaveCount(3)
+  })
+
+  test('古い計算式の走行は、今の坂と体重で計算し直した推定として走る', async ({ page, gateway }) => {
+    await open(page, gateway) // 先に開いて接続を済ませる
+    await past(page, gateway, 1, 9, 'finished', SPEED_MODEL_VERSION - 1)
+    await open(page, gateway)
+    await id(page, 'style-ghost').click()
+    const ghost = id(page, 'lineup-ghost')
+    await expect(ghost).toHaveCount(1)
+    await expect(ghost).toContainText('（推定）')
+    await expect(ghost).not.toContainText('自己ベスト')
+    const seconds = async () => {
+      const [, m, s] = /(\d+):(\d\d) ・/.exec((await ghost.textContent())!)!
+      return Number(m) * 60 + Number(s)
+    }
+    await id(page, 'weight').fill('60')
+    // 80W で時速 32km だった記録は、今の計算式ではもっと遅い
+    await expect.poll(seconds).toBeGreaterThan((SAMPLE_SKY.lengthM / 9) * 1.1)
+    const light = await seconds()
+    await id(page, 'weight').fill('90')
+    await expect.poll(seconds).toBeGreaterThan(light)
+
+    await id(page, 'pick-ghosts').click()
+    await expect(id(page, 'ghost-choice')).toContainText('推定')
+    await page.getByRole('button', { name: '閉じる' }).click()
+    await gateway.mock(page, { powerW: 100 })
+    await id(page, 'start').click()
+    await expect(id(page, 'race')).toContainText('（推定）')
+    await moved(page, 0)
   })
 })
 

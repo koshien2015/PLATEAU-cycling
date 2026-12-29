@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { SavedRide, SavedRideDetail } from './api'
-import { candidatesFor, lineupOf, trackOf } from './ghosts'
+import { bestOf, candidatesFor, lineupOf, olderFor, trackOf } from './ghosts'
 
 const DAY = 86_400_000
 const START = new Date(2026, 11, 1, 19, 0).getTime()
@@ -18,6 +18,29 @@ test('候補は、同じ条件で完走した走行だけ', () => {
     ride(5, 700, { routeId: 'street' }), ride(6, 700, { routeVersion: 1 }), ride(7, 700, { laps: 2 }), ride(8, 700, { speedModel: 2 }),
   ]
   expect(candidatesFor(rides, now).map((r) => r.id)).toEqual(['r1'])
+})
+test('計算式だけが古い走行は、計算し直す対象として分ける', () => {
+  const rides = [
+    ride(1, 800), ride(2, 700, { speedModel: 2 }), ride(3, 700, { speedModel: 4 }),
+    ride(4, 700, { speedModel: 2, status: 'ended' }), ride(5, 700, { speedModel: 2, routeVersion: 1 }), ride(6, 700, { speedModel: 2, mode: 'mock' }),
+  ]
+  expect(olderFor(rides, now).map((r) => r.id)).toEqual(['r2'])
+})
+test('推定の走行は、速くても自己ベストや前回とは呼ばない', () => {
+  const rerun = { t: [0, 1], s: [0, 1], rpm: [null, null] }
+  const rides = [ride(1, 800), ride(2, 820), { ...ride(3, 700), rerun }]
+  expect(bestOf(rides)?.id).toBe('r1')
+  expect(lineupOf(rides, null).map((g) => g.name)).toEqual(['12/4（推定）', '自己ベスト', '前回の自分'])
+  expect(bestOf([{ ...ride(3, 700), rerun }])).toBeUndefined()
+  expect(lineupOf([{ ...ride(3, 700), rerun }], null).map((g) => g.name)).toEqual(['12/4（推定）'])
+})
+test('おまかせでは、実際に走った記録を先に入れ、空きがあれば推定を加える', () => {
+  const rerun = { t: [0, 1], s: [0, 1], rpm: [null, null] }
+  const real = Array.from({ length: 5 }, (_, i) => ride(i, 800 + i))
+  const guess = { ...ride(9, 700), rerun }
+  expect(lineupOf([...real, guess], null).map((g) => g.ride.id)).toEqual(['r0', 'r1', 'r2', 'r3', 'r4'])
+  expect(lineupOf([...real.slice(1), guess], null).map((g) => g.ride.id)).toEqual(['r9', 'r1', 'r2', 'r3', 'r4'])
+  expect(lineupOf([...real, guess], ['r9']).map((g) => g.ride.id)).toEqual(['r9'])
 })
 test('候補が 5 体までなら全員、速い順に並べる', () => {
   const line = lineupOf([ride(1, 800), ride(2, 760), ride(3, 790)], null)

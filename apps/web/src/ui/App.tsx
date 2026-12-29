@@ -5,6 +5,7 @@ import { availableRoutes } from '../route/catalog'
 import { createRideScene, type Quality, type RideScene, type SceneStatus, type Viewpoint } from '../scene/scene'
 import { createTelemetryClient, openSession, type TelemetryClient, type TelemetryView } from '../telemetry/client'
 import { getRide, type SavedRideDetail } from '../history/api'
+import { bestOf } from '../history/ghosts'
 import { newBests } from '../history/insights'
 import type { LaneKey } from '../history/series'
 import { ConnectCode } from './ConnectCode'
@@ -122,7 +123,7 @@ export function App() {
 
   const [mode, setMode] = useState<'mock' | 'ble'>()
   const [stamp, setStamp] = useState('false false')
-  const past = useGhosts({ route, laps: sky ? laps : 1, mode, picked, wanted: style === 'ghost', stamp })
+  const past = useGhosts({ route, laps: sky ? laps : 1, mode, picked, riderKg: riderKg ?? WEIGHT.initial, wanted: style === 'ghost', stamp })
   const cpus = !sky || style === 'solo' ? 0 : style === 'cpu' ? MAX_GHOSTS : fill ? MAX_GHOSTS - past.line.length : 0
 
   const { ride, view, pauseReason, averageW, race, saving, rideId, act } = useRideLoop(replay ? null : scene, client, route
@@ -158,7 +159,7 @@ export function App() {
   useEffect(() => setStamp(`${saving === 'saved'} ${history}`), [saving, history])
   // 今回の走行を保存したあとでも、走り出す前の自己ベストと比べる
   const best = useRef<number | null>(null)
-  best.current = past.candidates?.[0]?.timeS ?? null
+  best.current = bestOf(past.candidates ?? [])?.timeS ?? null
   const [bestBefore, setBestBefore] = useState<number | null>(null)
   const start = () => {
     setBestBefore(best.current)
