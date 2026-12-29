@@ -9,6 +9,7 @@ import asyncio
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal
 
 from bleak import BleakClient, BleakScanner
@@ -49,6 +50,8 @@ RETRY_S = 1.0
 # つながったまま通知が来ないときに、つなぎ直すまでの時間。MG03 は約 1 秒ごとに送ってくる。
 # バイクが黙っている間はレースが止まるので、短くする。心拍計は送る間隔が機種で違うので、長く待つ
 SILENT_S: dict[Kind, float] = {"bike": 5.0, "heart_rate": 20.0}
+# 通知がこれだけ空いたら、つながり直さずに済んだときも詳しいログに残す。画面では 3 秒で途絶になる
+LATE_S = 2.5
 # クランクの新しい回転がこの時間なければ、足が止まったとみなす
 CRANK_STOP_S = 2.5
 
@@ -57,6 +60,7 @@ CRANK_STOP_S = 2.5
 class Found:
     device: Any
     name: str
+    rssi: int
 
 
 class BikeDecoder:
@@ -118,7 +122,7 @@ async def scan_nearest(
         uuids = {u.lower() for u in adv.service_uuids}
         for kind in wanted():
             if SERVICES[kind] & uuids and (kind not in best or adv.rssi > best[kind][0]):
-                best[kind] = (adv.rssi, Found(device, adv.local_name or device.name or "名前なし"))
+                best[kind] = (adv.rssi, Found(device, adv.local_name or device.name or "名前なし", adv.rssi))
                 seen.set()
 
     async with scanner(on_advertisement):
@@ -128,6 +132,24 @@ async def scan_nearest(
             return {}
         await asyncio.sleep(settle_s)
     return {kind: found for kind, (_, found) in best.items()}
+
+
+def log_file(path: Path, max_bytes: int = 1_000_000) -> Callable[[str], None]:
+    """path に 1 行ずつ書き足す。大きくなったら、起動時に 1 つ前の分として .1 に移す。書けなくても走行は止めない"""
+    try:
+        if path.stat().st_size > max_bytes:
+            path.replace(path.with_name(path.name + ".1"))
+    except OSError:
+        pass
+
+    def write(text: str) -> None:
+        try:
+            with path.open("a", encoding="utf-8", newline="\n") as f:
+                f.write(text + "\n")
+        except OSError:
+            pass
+
+    return write
 
 
 class _Client:
@@ -161,15 +183,26 @@ class BleSource:
         connect: Callable[[Any, Callable[[], None]], Any] = _Client,
         retry_s: float = RETRY_S,
         silent_s: Mapping[Kind, float] = SILENT_S,
+        late_s: float = LATE_S,
         log: Callable[[str], None] = lambda text: print(text, flush=True),
+        detail: Callable[[str], None] = lambda _: None,
     ) -> None:
         self._scan, self._connect = scan, connect
-        self._retry_s, self._silent_s = retry_s, silent_s
-        self._log = lambda text: log(f"{time.strftime('%H:%M:%S')} {text}")
+        self._retry_s, self._silent_s, self._late_s = retry_s, silent_s, late_s
+        self._show, self._write = log, detail
         self._state: dict[Kind, ConnState] = {"bike": "disconnected", "heart_rate": "disconnected"}
         self._last_problem = ""
         # 切れた機器から最後に通知が届いた時刻
         self._lost_at: dict[Kind, float] = {}
+
+    def _log(self, text: str) -> None:
+        line = f"{time.strftime('%H:%M:%S')} {text}"
+        self._show(line)
+        self._write(line)
+
+    def _detail(self, text: str) -> None:
+        """切れた原因を調べるためのログ。画面には出さない"""
+        self._write(f"{time.strftime('%H:%M:%S')} {text}")
 
     @property
     def bike_state(self) -> ConnState:
@@ -187,12 +220,17 @@ class BleSource:
             while True:
                 if missing():
                     # 探す操作とつなぐ操作は、同時に行うと失敗しやすいので 1 つずつにする
+                    began = time.monotonic()
                     try:
                         found = await self._scan(missing)
                     except (TimeoutError, BleakError, OSError) as e:
                         self._problem("Bluetooth で機器を探せません。Windows の設定で Bluetooth がオンか確認してください", e)
                         found = {}
+                    took = time.monotonic() - began
+                    for kind in self._lost_at.keys() - found.keys():
+                        self._detail(f"{LABELS[kind]}: {took:.1f} 秒探しても見つかりません")
                     for kind in missing() & found.keys():
+                        self._detail(f"{LABELS[kind]}: 見つかりました（探し始めて {took:.1f} 秒、電波 {found[kind].rssi} dBm）")
                         self._state[kind] = "connecting"
                         opened = asyncio.Event()
                         tasks.create_task(self._session(kind, found[kind], opened, emit))
@@ -206,6 +244,7 @@ class BleSource:
         try:
             await self._listen(kind, found, opened, emit)
         except (TimeoutError, BleakError, OSError) as e:
+            self._detail(f"{LABELS[kind]}: 接続に失敗（{type(e).__name__}: {str(e)[:80]}）")
             self._problem(f"{LABELS[kind]}: 接続できません。純正アプリなど、ほかの接続を終了してください", e)
         finally:
             self._state[kind] = "disconnected"
@@ -221,13 +260,16 @@ class BleSource:
         def handler(uuid: str) -> Callable[[Any, bytearray], None]:
             def on_notify(_char: Any, data: bytearray) -> None:
                 nonlocal last
-                last = time.monotonic()
+                gap, last = time.monotonic() - last, time.monotonic()
+                if gap > self._late_s:
+                    self._detail(f"{LABELS[kind]}: 通知が {gap:.1f} 秒途切れました")
                 readings = decoder.decode(uuid, bytes(data), last) if kind == "bike" else _heart_rate(bytes(data), last)
                 for r in readings:
                     emit(r)
 
             return on_notify
 
+        began = time.monotonic()
         async with self._connect(found.device, closed.set) as client:
             for uuid in CHARACTERISTICS[kind]:
                 if client.has(uuid):
@@ -239,6 +281,7 @@ class BleSource:
             again = "" if lost_at is None else f"、{time.monotonic() - lost_at:.0f} 秒ぶり"
             self._log(f"{LABELS[kind]}: 接続しました（{found.name}{again}）")
             last = time.monotonic()
+            self._detail(f"{LABELS[kind]}: 接続にかかった時間 {last - began:.1f} 秒")
             silent_s = self._silent_s[kind]
             while not closed.is_set() and time.monotonic() - last < silent_s:
                 try:

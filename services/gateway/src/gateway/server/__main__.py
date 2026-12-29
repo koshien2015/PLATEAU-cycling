@@ -6,13 +6,14 @@ import argparse
 import os
 import sqlite3
 import sys
+import time
 from dataclasses import dataclass
 from ipaddress import AddressValueError, IPv4Address, IPv4Network
 from pathlib import Path
 
 import uvicorn
 
-from ..sensors.ble import BleSource
+from ..sensors.ble import BleSource, log_file
 from ..sensors.mock import MockSource
 from ..storage.rides import NewerDatabase, RideStore
 from .app import create_app
@@ -72,8 +73,14 @@ def main() -> int:
         print(f"走行記録のファイルを開けません: {config.db}\n{e}", file=sys.stderr)
         return 1
     code = new_code()
+    if config.source == "ble":
+        ble_log = log_file(ROOT / "ble.log")
+        ble_log(time.strftime("---- %Y-%m-%d %H:%M:%S 起動"))
+        source = BleSource(detail=ble_log)
+    else:
+        source = MockSource()
     app = create_app(
-        BleSource() if config.source == "ble" else MockSource(), code=code, origins=config.origins,
+        source, code=code, origins=config.origins,
         static_dir=WEB_DIST if WEB_DIST.exists() else None, store=store,
     )
     if config.source == "ble":

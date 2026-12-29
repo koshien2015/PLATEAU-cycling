@@ -13,3 +13,6 @@ data/routes/local/
 
 # 走行記録
 /rides.db*
+
+# バイクと心拍計の接続ログ
+/ble.log*

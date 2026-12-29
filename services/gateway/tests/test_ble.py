@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 from bleak.exc import BleakError
 
-from gateway.sensors.ble import CPS, CSC, HRM, IBD, SERVICES, SILENT_S, BikeDecoder, BleSource, Found, scan_nearest
+from gateway.sensors.ble import CPS, CSC, HRM, IBD, SERVICES, SILENT_S, BikeDecoder, BleSource, Found, log_file, scan_nearest
 
 # 58rpm・57W、足を止めた直後（速度だけ残る）
 RIDING = bytes.fromhex("6400e405740013003900")
@@ -92,7 +92,7 @@ class World:
         """実物と同じく、見つかるまで（または時間切れまで）続ける。wanted は途中で変わる。"""
         for _ in range(self.scan_steps):
             await asyncio.sleep(0.005)
-            found = {k: Found(k, f"fake {k}") for k in wanted() if k in self.devices}
+            found = {k: Found(k, f"fake {k}", -60) for k in wanted() if k in self.devices}
             if found:
                 return found
         return {}
@@ -201,6 +201,35 @@ async def test_log_tells_when_and_how_the_connection_was_lost():
     assert re.search(r"バイク: 接続しました（.*、\d+ 秒ぶり）", back)
 
 
+async def test_details_explain_a_slow_reconnection():
+    world, shown, details = World(bike=[IBD]), [], []
+    async with running(world, log=shown.append, detail=details.append) as (source, _):
+        await until(lambda: source.bike_state == "connected")
+        world.fail_next = 2
+        world.client("bike").on_disconnect()
+        await until(lambda: len(world.clients) == 4 and source.bike_state == "connected")
+    text = "\n".join(details)
+    # 画面には同じ失敗を 1 回しか出さないが、ファイルには毎回残す
+    assert sum("接続できません" in m for m in shown) == 1
+    assert len(re.findall(r"バイク: 接続に失敗.*BleakError", text)) == 2
+    assert len(re.findall(r"バイク: 見つかりました（探し始めて [\d.]+ 秒、電波 -60 dBm）", text)) == 4
+    assert re.search(r"バイク: 接続にかかった時間 [\d.]+ 秒", text)
+    assert all(m in details for m in shown)
+
+
+async def test_details_tell_when_notifications_pause_and_come_back():
+    world, details = World(bike=[IBD]), []
+    async with running(world, detail=details.append, late_s=0.03) as (source, _):
+        await until(lambda: source.bike_state == "connected")
+        notify = world.client("bike").handlers[IBD]
+        notify(None, bytearray(RIDING))
+        notify(None, bytearray(RIDING))
+        assert not any("途切れました" in m for m in details)
+        await asyncio.sleep(0.05)
+        notify(None, bytearray(RIDING))
+    assert sum(bool(re.search(r"バイク: 通知が [\d.]+ 秒途切れました", m)) for m in details) == 1
+
+
 async def test_bluetooth_off_is_reported_once_and_retried():
     world, messages, on = World(bike=[IBD]), [], []
 
@@ -271,3 +300,14 @@ async def test_scan_ends_soon_after_the_first_match():
 
 async def test_scan_gives_up_when_nothing_is_near():
     assert await scan_nearest(lambda: {"bike"}, scanner=fake_scanner(), limit_s=0.05, settle_s=0.01) == {}
+
+
+def test_log_file_keeps_the_newest_and_never_stops_the_ride(tmp_path):
+    path = tmp_path / "ble.log"
+    write = log_file(path, max_bytes=100)
+    write("古い" * 30)
+    write("次")
+    log_file(path, max_bytes=100)("新しい")
+    assert path.read_text("utf-8") == "新しい\n"
+    assert (tmp_path / "ble.log.1").read_text("utf-8").endswith("次\n")
+    log_file(tmp_path / "none" / "ble.log")("書けない場所でも止まらない")
