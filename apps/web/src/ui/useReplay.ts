@@ -56,7 +56,7 @@ export function useReplay(
       const dt = playing && ready ? Math.min(real * speed, replay.durationS - clock.current) : 0
       clock.current += dt
       const m = replay.at(clock.current)
-      scene.setProgress(m.ride.distanceM, settle.current ? SETTLE_S : dt, m.x, viewpoint)
+      scene.setProgress(m.ride.distanceM, settle.current ? SETTLE_S : dt, m.x, viewpoint, m.ride.speedKph)
       settle.current = false
       scene.setRiders(m.riders.map((r) => {
         const me = r.id === ME.id

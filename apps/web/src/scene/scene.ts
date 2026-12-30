@@ -8,6 +8,7 @@ import {
   Ion,
   JulianDate,
   Math as CesiumMath,
+  PerspectiveFrustum,
   Rectangle,
   UrlTemplateImageryProvider,
   type CustomShader,
@@ -20,6 +21,8 @@ import { createRoad } from './roadPrimitive'
 import { createScenery } from './sceneryPrimitive'
 import { createSkyway } from './skywayPrimitive'
 import { createRiders, type RiderView } from './riderPrimitive'
+import { fovAt, rushAt } from './rush'
+import { createWind } from './windPrimitive'
 import { moveM } from './road'
 import {
   ATTRIBUTION,
@@ -48,8 +51,8 @@ export interface SceneParts {
 
 export interface RideScene {
   parts(): SceneParts
-  /** x は道の中央からの位置。左が負 (m) */
-  setProgress(s: number, dtS: number, x?: number, viewpoint?: Viewpoint): void
+  /** x は道の中央からの位置。左が負 (m)。speedKph は速さの演出だけに使う */
+  setProgress(s: number, dtS: number, x?: number, viewpoint?: Viewpoint, speedKph?: number): void
   setRiders(riders: RiderView[]): void
   setQuality(q: Quality): void
   /** 初期化に失敗したデータだけを取り直す */
@@ -74,6 +77,8 @@ const HEADING_TAU_S = 0.5
 const HEIGHT_TAU_S = 0.3
 const PITCH = CesiumMath.toRadians(-2)
 const SHOT_TAU_S = 0.25
+/** 演出はゆっくり変え、視野の動きに気づかせない */
+const RUSH_TAU_S = 1.2
 /** これ以上離れた移動は、追従させずに直接移す */
 const JUMP_M = 50
 const ROUTE_MARGIN_DEG = 0.03
@@ -160,6 +165,8 @@ export function createRideScene(
   const scenery = route.kind === 'sky' ? null : createScenery(route)
   if (route.kind === 'sky') roadPrimitive = scene.primitives.add(createSkyway(route)) as Primitive
   if (scenery) widget.scene.primitives.add(scenery)
+  const wind = route.kind === 'sky' ? createWind(route) : null
+  if (wind) scene.primitives.add(wind.primitive)
   const start = route.points[0]!
   const facade = createFacade(Cartesian3.fromDegrees(start.lon, start.lat, 0))
   scene.preRender.addEventListener(() => facade.update(camera))
@@ -233,10 +240,17 @@ export function createRideScene(
   let heading = 0
   let height = 0
   let pitch = PITCH
-  const setProgress = (s: number, dtS: number, x = 0, viewpoint: Viewpoint = 'eye') => {
+  let rush = 0
+  // 端末で「視差効果を減らす」にしている人には、速さの演出をしない
+  const calm = matchMedia('(prefers-reduced-motion: reduce)')
+  const setProgress = (s: number, dtS: number, x = 0, viewpoint: Viewpoint = 'eye', speedKph = 0) => {
     if (destroyed) return
     const follows = Math.abs(s - lastS) < JUMP_M && viewpoint === lastViewpoint
     lastViewpoint = viewpoint
+    const goalRush = calm.matches || route.kind !== 'sky' ? 0 : rushAt(speedKph)
+    rush = follows ? approach(rush, goalRush, dtS, RUSH_TAU_S) : goalRush
+    if (camera.frustum instanceof PerspectiveFrustum) camera.frustum.fov = fovAt(viewpoint, rush)
+    wind?.setRush(rush)
     if (viewpoint !== 'eye') {
       const { at, look } = shotFrom(route, viewpoint, s, x)
       const [east, north] = offsetM(at, look)

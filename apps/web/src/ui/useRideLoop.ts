@@ -185,7 +185,7 @@ export function useRideLoop(scene: RideScene | null, client: TelemetryClient | n
       if (before === 'riding' && ride.current.phase === 'finished') finishRecord('finished')
       if (scene && route) {
         const x = race.current?.x ?? 0
-        scene.setProgress(ride.current.distanceM, dt, x, viewpoint)
+        scene.setProgress(ride.current.distanceM, dt, x, viewpoint, ride.current.speedKph)
         scene.setRiders(ridersIn(race.current, ride.current, view, viewpoint, x, ghostsShown, (id, rpm) => {
           const angle = ((cranks.current.get(id) ?? cranks.current.size) + (rpm / 60) * 2 * Math.PI * dt) % (2 * Math.PI)
           cranks.current.set(id, angle)

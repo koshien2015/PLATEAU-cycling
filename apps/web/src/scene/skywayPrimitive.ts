@@ -41,8 +41,10 @@ const FRAGMENT = `
       float plank = fract(sin(floor(s / 0.6) * 12.9898) * 43758.5453);
       color *= mix(0.93 + 0.11 * plank, 0.985, far);
       color *= 1.0 - 0.18 * band(fract(s / 0.6), 0.0, 0.05, bs / 0.6) * (1.0 - far);
+      // 目の前を流れる床で速さが分かるよう、2.5m おきに濃い継ぎ目を入れる
+      color *= 1.0 - 0.3 * band(mod(s, 2.5), 0.0, 0.14, bs) * (1.0 - clamp(bs * 1.5, 0.0, 1.0));
       float line = band(abs(x), HALF - 0.45, HALF - 0.3, bx);
-      line = max(line, band(abs(x), -1.0, 0.06, bx) * mix(band(mod(s, 10.0), 0.0, 4.0, bs), 0.4, clamp(bs * 0.2, 0.0, 1.0)));
+      line = max(line, band(abs(x), -1.0, 0.06, bx) * mix(band(mod(s, 4.0), 0.0, 1.6, bs), 0.4, clamp(bs * 0.5, 0.0, 1.0)));
       color = mix(color, vec3(0.97, 0.96, 0.92), line * 0.9);
       // スタートとゴールの市松模様
       float check = mod(floor(x + 20.0) + floor(s), 2.0);

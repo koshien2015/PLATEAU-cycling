@@ -36,3 +36,10 @@ test('路面は 8m 幅で一周つながり、柱は地面に届く', () => {
   expect(Math.min(...mesh.vertices.map((v) => v.h))).toBeLessThan(20.1)
   expect(mesh.vertices.every((v) => [v.lon, v.lat, v.h, ...v.color].every(Number.isFinite))).toBe(true)
 })
+test('両脇に、目の高さを越える柱が 10m おきに立つ', () => {
+  const { vertices } = skywayMesh(route)
+  for (const side of [-1, 1]) {
+    const tall = vertices.filter((v) => v.x * side > DECK_HALF_M && v.h - positionAt(route, v.s).h > 2 && v.s > 5)
+    for (let s = 10; s + 11 < route.lengthM; s += 10) expect(tall.some((v) => v.s >= s && v.s < s + 11)).toBe(true)
+  }
+})

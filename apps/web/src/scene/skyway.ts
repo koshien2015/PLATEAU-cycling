@@ -8,6 +8,9 @@ const KERB_H = 0.25
 const DECK_THICK_M = 0.9
 const RAIL_H = 1.15
 const POST_EVERY_M = 5
+// 街が遠く、流れて見える物が少ないので、速さの目安になる柱を両脇に立てる
+const POLE_EVERY_M = 10
+const POLE_H = 2.6
 const PIER_EVERY_M = 80
 
 type Rgb = readonly [number, number, number]
@@ -121,6 +124,14 @@ export function skywayMesh(route: Route): SkyMesh {
     for (const side of [-1, 1]) {
       const x = side * (DECK_HALF_M + 0.2)
       box(section, [x - 0.05, x + 0.05], 0.05, [KERB_H, RAIL_H - 0.09], RAIL)
+    }
+  })
+  every(POLE_EVERY_M, (section) => {
+    const color = gradeColor(gradeAt(route, section.s))
+    for (const side of [-1, 1]) {
+      const x = side * (DECK_HALF_M + 0.3)
+      box(section, [x - 0.06, x + 0.06], 0.06, [KERB_H, POLE_H - 0.5], RAIL)
+      box(section, [x - 0.08, x + 0.08], 0.08, [POLE_H - 0.5, POLE_H], color)
     }
   })
   every(PIER_EVERY_M, (section) => {
