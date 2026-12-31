@@ -16,7 +16,8 @@ WARM_UP_S = 180
 # 途切れや一時停止のあと、心拍が元の高さに戻るまで待つ時間
 SETTLE_S = 120
 LOST_S = 3
-MIN_STEADY_S = 300
+# ゆるいコースの 1 周（7 分半ほど）で、最初の 3 分を除いても足りる長さ
+MIN_STEADY_S = 240
 MIN_COVERAGE = 0.8
 # 前半と後半を比べるときに許す、パワーの差
 DRIFT_POWER = 0.1

@@ -14,7 +14,7 @@ const ABOUT: Record<FitnessKey, { title: string; unit: string; digits: number; g
 /** 値がないわけ */
 function missing(key: FitnessKey, { steady, recovery }: Insight): string {
   if (key === 'recovery') return recovery ? '' : 'ゴール後の 1 分を測っていません'
-  if (steady.state === 'short') return '落ち着いて走った時間が 5 分に足りません'
+  if (steady.state === 'short') return '計算に使える時間が 4 分に足りません。最初の 3 分と、センサーの途切れや一時停止のあとの 2 分は除きます'
   if (steady.state === 'no-heart-rate') return '心拍の記録が足りません'
   return '前半と後半でパワーが違うため、比べられません'
 }

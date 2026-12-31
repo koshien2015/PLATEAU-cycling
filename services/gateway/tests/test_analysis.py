@@ -71,8 +71,13 @@ def test_drift_needs_the_same_power_in_both_halves():
 
 
 def test_short_ride_has_no_fitness_value():
-    assert steady(ride(470)) == {"state": "short"}
+    assert steady(ride(410)) == {"state": "short"}
     assert steady([]) == {"state": "short"}
+
+
+def test_one_lap_of_the_gentle_course_is_long_enough():
+    # 1 周は 7 分半ほど
+    assert steady(ride(450))["state"] == "ok"
 
 
 def test_heart_rate_is_never_guessed():
