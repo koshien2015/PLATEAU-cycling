@@ -9,6 +9,7 @@ import pytest
 from bleak.exc import BleakError
 
 from gateway.sensors.ble import CPS, CSC, HRM, IBD, SERVICES, SILENT_S, BikeDecoder, BleSource, Found, log_file, scan_nearest
+from gateway.sensors.known import KnownDevices
 
 # 58rpm・57W、足を止めた直後（速度だけ残る）
 RIDING = bytes.fromhex("6400e405740013003900")
@@ -92,7 +93,7 @@ class World:
         """実物と同じく、見つかるまで（または時間切れまで）続ける。wanted は途中で変わる。"""
         for _ in range(self.scan_steps):
             await asyncio.sleep(0.005)
-            found = {k: Found(k, f"fake {k}", -60) for k in wanted() if k in self.devices}
+            found = {k: Found(k, f"fake {k}", -60, f"address of {k}") for k in wanted() if k in self.devices}
             if found:
                 return found
         return {}
@@ -300,6 +301,90 @@ async def test_scan_ends_soon_after_the_first_match():
 
 async def test_scan_gives_up_when_nothing_is_near():
     assert await scan_nearest(lambda: {"bike"}, scanner=fake_scanner(), limit_s=0.05, settle_s=0.01) == {}
+
+
+def known_as(**names):
+    known = KnownDevices()
+    for kind, name in names.items():
+        known.remember(kind, name, name)
+    return known
+
+
+async def test_known_device_is_chosen_at_once_even_when_another_is_stronger():
+    scanner = fake_scanner((0, BIKE, -30, "neighbor"), (0.05, BIKE, -85, "mine"))
+    async with asyncio.timeout(1):
+        found = await scan_nearest(
+            lambda: {"bike"}, scanner=scanner, limit_s=30, settle_s=20, patience_s=25, known=known_as(bike="mine")
+        )
+    assert found["bike"].name == "mine"
+
+
+async def test_known_device_is_recognised_before_it_tells_what_it_is():
+    async with asyncio.timeout(1):
+        found = await scan_nearest(
+            lambda: {"bike"}, scanner=fake_scanner((0, [], -80, "mine")), limit_s=30, settle_s=20, known=known_as(bike="mine")
+        )
+    assert found["bike"].name == "mine"
+
+
+async def test_another_device_is_used_only_after_waiting_for_the_known_one():
+    scanner = fake_scanner((0, BIKE, -30, "new"))
+    began = asyncio.get_running_loop().time()
+    found = await scan_nearest(lambda: {"bike"}, scanner=scanner, limit_s=1, settle_s=0.01, patience_s=0.2, known=known_as(bike="old"))
+    assert found["bike"].name == "new"
+    assert asyncio.get_running_loop().time() - began >= 0.19
+
+
+async def test_finding_the_bike_does_not_let_in_a_strange_heart_rate_sensor():
+    scanner = fake_scanner((0, HEART, -30, "stranger"), (0.02, BIKE, -80, "mine"))
+    found = await scan_nearest(
+        lambda: {"bike", "heart_rate"}, scanner=scanner, limit_s=1, settle_s=0.05, patience_s=0.8,
+        known=known_as(bike="mine", heart_rate="belt"),
+    )
+    assert set(found) == {"bike"}
+
+
+async def test_same_name_counts_when_the_address_has_changed():
+    known = KnownDevices()
+    known.remember("heart_rate", "old address", "HeartCast")
+    scanner = fake_scanner((0, HEART, -30, "stranger"), (0.01, HEART, -70, "HeartCast"))
+    found = await scan_nearest(lambda: {"heart_rate"}, scanner=scanner, limit_s=1, settle_s=0.05, patience_s=0.8, known=known)
+    assert found["heart_rate"].name == "HeartCast"
+
+
+async def test_connected_devices_are_remembered_but_failed_ones_are_not():
+    world, known = World(bike=[IBD]), KnownDevices()
+    world.fail_next = 1
+    async with running(world, known=known) as (source, _):
+        await until(lambda: len(world.clients) == 1)
+        assert known.rank("bike", "address of bike", "") is None
+        await until(lambda: source.bike_state == "connected")
+        assert known.rank("bike", "address of bike", "") == 0
+
+
+def test_known_devices_survive_a_restart_latest_first(tmp_path):
+    path = tmp_path / "devices.json"
+    known = KnownDevices(path)
+    for address in ("a", "b", "a"):
+        known.remember("heart_rate", address, f"name {address}")
+    again = KnownDevices(path)
+    assert [again.rank("heart_rate", x, "") for x in ("a", "b", "c")] == [0, 1, None]
+    assert again.rank("bike", "a", "name a") is None
+    assert not again.has("bike") and again.has("heart_rate")
+    for i in range(20):
+        again.remember("bike", str(i), "same")
+    assert again.rank("bike", "0", "") is None
+
+
+@pytest.mark.parametrize("text", ["", "{", "[]", '{"bike": 3}', '{"bike": [{"address": 1}]}', "\ud800"])
+def test_broken_memory_is_ignored(tmp_path, text):
+    path = tmp_path / "devices.json"
+    path.write_text(text, "utf-8", errors="surrogatepass")
+    known = KnownDevices(path)
+    assert not known.has("bike")
+    known.remember("bike", "a", "b")
+    assert KnownDevices(path).has("bike")
+    KnownDevices(tmp_path / "none" / "devices.json").remember("bike", "a", "b")  # 書けなくても止まらない
 
 
 def test_log_file_keeps_the_newest_and_never_stops_the_ride(tmp_path):

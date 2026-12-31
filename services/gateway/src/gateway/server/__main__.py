@@ -14,6 +14,7 @@ from pathlib import Path
 import uvicorn
 
 from ..sensors.ble import BleSource, log_file
+from ..sensors.known import KnownDevices
 from ..sensors.mock import MockSource
 from ..storage.rides import NewerDatabase, RideStore
 from .app import create_app
@@ -76,7 +77,7 @@ def main() -> int:
     if config.source == "ble":
         ble_log = log_file(ROOT / "ble.log")
         ble_log(time.strftime("---- %Y-%m-%d %H:%M:%S 起動"))
-        source = BleSource(detail=ble_log)
+        source = BleSource(detail=ble_log, known=KnownDevices(ROOT / "devices.json"))
     else:
         source = MockSource()
     app = create_app(

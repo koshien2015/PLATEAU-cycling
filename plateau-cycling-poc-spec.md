@@ -49,6 +49,7 @@ README.md
 - 心拍：Heart Rate Service 0x180D / Measurement 0x2A37。HeartCast を使い iPhone 経由で取り込む。一般 BLE 心拍計にも対応する。
 - 上記は標準規格の候補。実機確認後に adapter を決める。未知の独自形式は raw hexadecimal と service/characteristic 一覧を診断出力し、データを推測で解釈しない。
 - MG03 と心拍計を独立に scan/connect/subscribe/disconnect 可能にする。接続状態、再接続、タイムアウト、last update を表示。既存アプリとの同時接続不可の場合は既存アプリを切断して試す。
+- 初回は電波がいちばん強い機器につなぐ。一度つながった機器を種類ごとに覚え、次からは電波の強さより優先する。覚えている機器が10秒見つからないときだけ、ほかの機器を使う。覚えた内容は PC の中だけに置き、Git に入れない。
 - BLE parser は flags、可変フィールド、little endian、signed 値、単位、欠損、カウンターの rollover を標準仕様に従って扱う。実機 fixture を追加して検証。異常値をそのままゲーム速度へ反映しない。
 - 心拍は任意。パワーは実機走行の必須入力。cadence は利用可能な場合に表示。
 - MVP では BLE characteristic への制御書き込みを実装しない（自動負荷制御や ERG は別フェーズ）。

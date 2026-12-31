@@ -52,6 +52,6 @@ def test_code_is_random_and_unambiguous():
 def test_rides_are_kept_at_the_repository_root_and_out_of_git(tmp_path):
     root = Path(__file__).parents[3]
     assert config().db == root / "rides.db"
-    ignored = subprocess.run(["git", "check-ignore", "rides.db", "rides.db-journal"], cwd=root, capture_output=True, text=True)
-    assert ignored.stdout.split() == ["rides.db", "rides.db-journal"]
+    ignored = subprocess.run(["git", "check-ignore", "rides.db", "rides.db-journal", "devices.json"], cwd=root, capture_output=True, text=True)
+    assert ignored.stdout.split() == ["rides.db", "rides.db-journal", "devices.json"]
     assert config("--db", str(tmp_path / "other.db")).db == tmp_path / "other.db"

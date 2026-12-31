@@ -16,3 +16,6 @@ data/routes/local/
 
 # バイクと心拍計の接続ログ
 /ble.log*
+
+# 一度つながったバイクと心拍計（機器のアドレスを含む）
+/devices.json*

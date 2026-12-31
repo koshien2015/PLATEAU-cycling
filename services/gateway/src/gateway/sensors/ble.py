@@ -6,9 +6,11 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 
@@ -16,6 +18,7 @@ from bleak import BleakClient, BleakScanner
 from bleak.exc import BleakError
 
 from .base import ConnState, Reading, ReadingKind
+from .known import NAME_ONLY, KnownDevices
 from .parsers import (
     CrankSample,
     ParseError,
@@ -45,6 +48,8 @@ LABELS: dict[Kind, str] = {"bike": "バイク", "heart_rate": "心拍計"}
 SCAN_S = 15.0
 # 最初の 1 台が見えてから、ほかの候補を待つ時間
 SETTLE_S = 1.0
+# 知らない機器しか見えないとき、覚えている機器が見えるのを待つ時間。機器を替えたときは、この後でつながる
+PATIENCE_S = 10.0
 CONNECT_TIMEOUT_S = 15.0
 RETRY_S = 1.0
 # つながったまま通知が来ないときに、つなぎ直すまでの時間。MG03 は約 1 秒ごとに送ってくる。
@@ -61,6 +66,7 @@ class Found:
     device: Any
     name: str
     rssi: int
+    address: str = ""
 
 
 class BikeDecoder:
@@ -113,25 +119,54 @@ async def scan_nearest(
     scanner: Callable[..., Any] = BleakScanner,
     limit_s: float = SCAN_S,
     settle_s: float = SETTLE_S,
+    patience_s: float = PATIENCE_S,
+    known: KnownDevices | None = None,
 ) -> dict[Kind, Found]:
-    """必要な種類の機器のうち、電波がいちばん強いもの。見つかったら早めに終える。wanted は途中で変わってよい。"""
-    best: dict[Kind, tuple[int, Found]] = {}
-    seen = asyncio.Event()
+    """必要な種類の機器を探す。前につないだ機器を優先し、なければ電波がいちばん強いもの。wanted は途中で変わってよい。
+
+    最後につないだ機器は、見つかりしだい決める。知らない機器は、覚えている機器をしばらく待ってから使う。
+    """
+    known = known or KnownDevices()
+    # 種類ごとの、いちばんよい候補と、それに決めてよい時刻
+    best: dict[Kind, tuple[tuple[float, int], Found]] = {}
+    due: dict[Kind, float] = {}
+    changed = asyncio.Event()
+    began = time.monotonic()
 
     def on_advertisement(device: Any, adv: Any) -> None:
         uuids = {u.lower() for u in adv.service_uuids}
+        name = adv.local_name or device.name or "名前なし"
         for kind in wanted():
-            if SERVICES[kind] & uuids and (kind not in best or adv.rssi > best[kind][0]):
-                best[kind] = (adv.rssi, Found(device, adv.local_name or device.name or "名前なし", adv.rssi))
-                seen.set()
+            rank = known.rank(kind, device.address, name)
+            # 最初の広告には規格が入っていないことがある。アドレスを覚えていれば、それでも分かる
+            if not SERVICES[kind] & uuids and (rank is None or rank >= NAME_ONLY):
+                continue
+            order = (math.inf if rank is None else rank, -adv.rssi)
+            if kind not in best or order < best[kind][0]:
+                best[kind] = (order, Found(device, name, adv.rssi, device.address))
+            now = time.monotonic()
+            if rank == 0:
+                at = now
+            elif rank is None and known.has(kind):
+                at = max(now + settle_s, began + patience_s)
+            else:
+                at = now + settle_s
+            due[kind] = min(due.get(kind, math.inf), at)
+            changed.set()
 
     async with scanner(on_advertisement):
-        try:
-            await asyncio.wait_for(seen.wait(), limit_s)
-        except TimeoutError:
-            return {}
-        await asyncio.sleep(settle_s)
-    return {kind: found for kind, (_, found) in best.items()}
+        while (left := min([began + limit_s, *due.values()]) - time.monotonic()) > 0:
+            changed.clear()
+            try:
+                await asyncio.wait_for(changed.wait(), left)
+            except TimeoutError:
+                pass
+    now = time.monotonic()
+    timed_out = now >= began + limit_s
+    return {
+        kind: found for kind, (order, found) in best.items()
+        if timed_out or due[kind] <= now or order[0] < math.inf or not known.has(kind)
+    }
 
 
 def log_file(path: Path, max_bytes: int = 1_000_000) -> Callable[[str], None]:
@@ -179,15 +214,17 @@ class BleSource:
     def __init__(
         self,
         *,
-        scan: Callable[[Callable[[], set[Kind]]], Awaitable[dict[Kind, Found]]] = scan_nearest,
+        scan: Callable[[Callable[[], set[Kind]]], Awaitable[dict[Kind, Found]]] | None = None,
         connect: Callable[[Any, Callable[[], None]], Any] = _Client,
         retry_s: float = RETRY_S,
         silent_s: Mapping[Kind, float] = SILENT_S,
         late_s: float = LATE_S,
         log: Callable[[str], None] = lambda text: print(text, flush=True),
         detail: Callable[[str], None] = lambda _: None,
+        known: KnownDevices | None = None,
     ) -> None:
-        self._scan, self._connect = scan, connect
+        self._known = known or KnownDevices()
+        self._scan, self._connect = scan or partial(scan_nearest, known=self._known), connect
         self._retry_s, self._silent_s, self._late_s = retry_s, silent_s, late_s
         self._show, self._write = log, detail
         self._state: dict[Kind, ConnState] = {"bike": "disconnected", "heart_rate": "disconnected"}
@@ -274,6 +311,7 @@ class BleSource:
             for uuid in CHARACTERISTICS[kind]:
                 if client.has(uuid):
                     await client.start_notify(uuid, handler(uuid))
+            self._known.remember(kind, found.address, found.name)
             self._state[kind] = "connected"
             self._last_problem = ""
             opened.set()
