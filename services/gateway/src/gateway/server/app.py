@@ -3,10 +3,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from pathlib import Path
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 import anyio
-from fastapi import Depends, FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -14,7 +15,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from ..protocol.telemetry import Aggregator
 from ..sensors.base import SensorSource
 from ..sensors.mock import MockScenario, MockSource
-from ..storage.rides import RecoveryPart, RideId, RidePart, RideStore
+from ..storage.rides import Meters, RecoveryPart, RideId, RidePart, RideStore
 from .security import COOKIE, SESSION_S, Sessions, TooManyAttempts
 
 TELEMETRY_INTERVAL_S = 0.25
@@ -113,6 +114,15 @@ def create_app(
     @app.get("/api/insights", dependencies=[Depends(check_session)])
     def list_insights(rides: RideStore = Depends(rides_store)) -> list[dict]:
         return rides.insights()
+
+    @app.get("/api/sections", dependencies=[Depends(check_session)])
+    def list_sections(
+        routeId: str, routeVersion: int, speedModel: int, mode: Literal["mock", "ble"],
+        cuts: Annotated[list[Meters], Query(min_length=1, max_length=50)], rides: RideStore = Depends(rides_store),
+    ) -> list[dict]:
+        if any(b <= a for a, b in zip([0, *cuts], cuts)):
+            raise HTTPException(422)
+        return rides.sections(routeId, routeVersion, speedModel, mode, cuts)
 
     @app.delete("/api/rides/{ride_id}", status_code=204, dependencies=[Depends(check_origin), Depends(check_session)])
     def delete_ride(ride_id: RideId, rides: RideStore = Depends(rides_store)) -> None:

@@ -29,6 +29,11 @@ JUMP_POWER = 0.1
 RECOVERY_S = 60
 PEDALING_W = 30
 
+# 保存した距離は丸めてあるので、これだけ手前でも着いたとみなす
+ARRIVED_M = 0.05
+# 区間の中で途絶がこれより長ければ、その区間のタイムは出さない
+SECTION_LOST_S = 0.5
+
 
 class Point(NamedTuple):
     elapsed_s: float
@@ -141,3 +146,28 @@ def recovery(samples: Sequence[tuple[float, float | None, float | None]]) -> dic
         "fromBpm": round(before), "toBpm": round(after), "dropBpm": round(before) - round(after),
         "pedaling": bool(watts) and _mean(watts) > PEDALING_W,
     }
+
+
+def section_times(track: Sequence[tuple[float, float, float]], marks: Sequence[float]) -> list[float | None]:
+    """区切りごとの、直前の区切りからのタイム。track は (途絶も含む秒, 途絶を除いた秒, 距離)。
+
+    走り切っていない区間は None。途絶中は時計を止めたまま惰性で進むので、途絶のあった区間も None にする。
+    """
+    times: list[float | None] = []
+    before: tuple[float, float] | None = (0.0, 0.0)
+    i = 0
+    for mark in marks:
+        while i < len(track) and track[i][2] < mark - ARRIVED_M:
+            i += 1
+        if before is None or i == len(track):
+            before = None
+            times.append(None)
+            continue
+        here, last = track[i], track[i - 1] if i else (0.0, 0.0, 0.0)
+        step = here[2] - last[2]
+        t = min(1.0, (mark - last[2]) / step) if step > 0 else 1.0
+        elapsed, clock = (last[k] + (here[k] - last[k]) * t for k in (0, 1))
+        lost = (elapsed - before[0]) - (clock - before[1])
+        times.append(None if lost > SECTION_LOST_S else round(clock - before[1], 2))
+        before = (elapsed, clock)
+    return times

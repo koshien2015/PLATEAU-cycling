@@ -16,3 +16,18 @@ export function formatGap(seconds: number): string {
   const s = Math.abs(seconds)
   return s < 59.95 ? s.toFixed(1) : formatTime(Math.round(s))
 }
+
+const tenths = (s: number) => Math.round(s * 10) / 10
+
+/** 区間タイム。0.1 秒まで出す */
+export function formatLap(seconds: number): string {
+  const s = tenths(seconds)
+  const m = Math.floor(s / 60)
+  return `${m}:${(s - m * 60).toFixed(1).padStart(4, '0')}`
+}
+
+/** 速ければ −、遅ければ + */
+export function formatDiff(seconds: number): string {
+  const s = tenths(Math.abs(seconds))
+  return s === 0 ? '±0.0' : `${seconds < 0 ? '−' : '+'}${s < 60 ? s.toFixed(1) : formatLap(s)}`
+}

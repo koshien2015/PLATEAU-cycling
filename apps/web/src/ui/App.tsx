@@ -7,6 +7,8 @@ import { createTelemetryClient, openSession, type TelemetryClient, type Telemetr
 import { getRide, type SavedRideDetail } from '../history/api'
 import { bestOf } from '../history/ghosts'
 import { newBests } from '../history/insights'
+import { newRecords } from '../history/sections'
+import { SPEED_MODEL_VERSION } from '../ride/ride'
 import type { LaneKey } from '../history/series'
 import { ConnectCode } from './ConnectCode'
 import type { SaveState } from '../history/recorder'
@@ -24,12 +26,14 @@ import { Banner, Confetti, Countdown, RaceBoard, RaceResults, type BannerProps }
 import { ReplayView, type ReplayDisplay } from './Replay'
 import { Review } from './Review'
 import { StartScreen, type RaceStyle } from './StartScreen'
+import { sectionLabel } from './Sections'
 import { StretchCard } from './Stretch'
 import { useGhosts } from './useGhosts'
 import { useInsights } from './useInsights'
 import { useRecovery } from './useRecovery'
 import { useReplay } from './useReplay'
 import { useRideLoop, type PauseReason } from './useRideLoop'
+import { useLiveSections, useSectionRides } from './useSections'
 import { useWakeLock } from './useWakeLock'
 
 const PAUSE_TEXT: Record<PauseReason, string> = {
@@ -157,6 +161,12 @@ export function App() {
   }, [latestMode])
   // 走行が増えたり減ったりしたら、候補を読み直す
   useEffect(() => setStamp(`${saving === 'saved'} ${history}`), [saving, history])
+  const recorded = review && routes.find((r) => r.id === review.routeId)
+  const reviewed = review && recorded && canReplay(review, recorded) ? recorded : null
+  const sectionRides = useSectionRides(
+    review ? { route: reviewed ?? undefined, mode: review.mode, speedModel: review.speedModel } : { route, mode, speedModel: SPEED_MODEL_VERSION }, stamp,
+  )
+  const { live: sections, step: stepSection } = useLiveSections(route, sky ? laps : 1, sectionRides.rides)
   // 今回の走行を保存したあとでも、走り出す前の自己ベストと比べる
   const best = useRef<number | null>(null)
   best.current = bestOf(past.candidates ?? [])?.timeS ?? null
@@ -219,14 +229,17 @@ export function App() {
   const announcer = useRef<ReturnType<typeof createAnnouncer> | null>(null)
   useEffect(() => {
     if (ride.phase === 'idle') announcer.current = null
+    const record = stepSection(ride, view.powerW === null)
+    const news = record && { kind: 'section' as const, title: '区間ベスト', detail: `${sectionLabel(record.section)}　${record.byS.toFixed(1)} 秒更新` }
+    if (news && ride.phase === 'riding') show(news)
     if (ride.phase !== 'riding' || (route?.kind !== 'sky' && !race) || !route) return
     announcer.current ??= createAnnouncer({ lapM: route.lengthM, laps })
     const list = race?.standings ?? []
     const i = list.findIndex((r) => r.id === ME.id)
-    const news: Announcement | null = announcer.current({
+    const event: Announcement | null = announcer.current({
       timeS: ride.rideTimeS, distanceM: ride.distanceM, rank: i < 0 ? null : i + 1, riders: list.length, passed: list[i + 1]?.name ?? null,
     })
-    if (news) show(news)
+    if (event) show(news ? { ...event, detail: `${news.title}　${news.detail}` } : event)
   }, [ride]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -280,7 +293,7 @@ export function App() {
   const done = ride.phase === 'finished' || ride.phase === 'ended'
   const bests = done && rideId && insights.all ? newBests(insights.all, rideId) : []
   const dropBpm = insights.all?.find((r) => r.id === rideId)?.recovery?.dropBpm
-  const recorded = review && routes.find((r) => r.id === review.routeId)
+  const records = done && rideId ? newRecords(sectionRides.rides ?? [], rideId, sections.sections.length) : []
 
   return (
     <>
@@ -400,7 +413,7 @@ export function App() {
       )}
       {review && ride.phase === 'idle' && view.link !== 'unauthorized' && (
         <Review
-          saved={review} route={recorded && canReplay(review, recorded) ? recorded : null} insights={insights}
+          saved={review} route={reviewed} insights={insights} sections={sectionRides}
           lanes={lanes} onLanes={setLanes} onReplay={(fromS) => watch(review, fromS)}
           onClose={() => { setReview(null); setHistory(true) }}
         />
@@ -422,6 +435,11 @@ export function App() {
           {bests.length > 0 && (
             <p className="new-best" data-testid="power-best">
               パワー自己ベスト：{bests.map((c) => `${formatLength(c.durationS)} ${Math.round(c.watts)} W`).join('・')}
+            </p>
+          )}
+          {records.length > 0 && (
+            <p className="new-best" data-testid="section-best">
+              区間ベスト：{records.map((r) => `${sectionLabel(sections.sections[r.index]!)} −${r.byS.toFixed(1)} 秒`).join('・')}
             </p>
           )}
           {recovery?.phase === 'measuring' && (
@@ -476,7 +494,7 @@ export function App() {
       {riding && race && showRanks && <RaceBoard list={race.standings} draft={race.draft} />}
 
       <div className="bottom" data-riding={riding || (player !== null && display === 'gauges')}>
-        {riding && <Hud ride={ride} view={view} mock={mock} route={route} laps={sky ? laps : 1} rivals={race?.standings ?? []} rivalW={race && cpus > 0 ? rivalW : null} />}
+        {riding && <Hud ride={ride} view={view} mock={mock} route={route} laps={sky ? laps : 1} rivals={race?.standings ?? []} rivalW={race && cpus > 0 ? rivalW : null} sections={sections} />}
         {replay && player && display === 'gauges' && (
           <Hud
             ride={player.moment.ride} view={player.moment} mock={replay.mode === 'mock'} route={route} laps={replay.laps}

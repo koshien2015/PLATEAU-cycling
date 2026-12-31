@@ -12,7 +12,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..analysis import Point, power_curve, recovery, steady
+from ..analysis import Point, power_curve, recovery, section_times, steady
 
 SCHEMA_VERSION = 2
 # 途中保存がこれだけ来なければ、走行が途中で切れたとみなす
@@ -272,6 +272,22 @@ class RideStore:
                 "recovery": recovery(json.loads(after["samples"])) if after else None,
             }
             return found
+
+    def sections(self, route_id: str, route_version: int, speed_model: int, mode: str, cuts: list[float]) -> list[dict]:
+        """同じ道と計算式の走行の、周ごとの区間タイム。新しい順。cuts は 1 周の中の区切りで、最後が 1 周の長さ"""
+        wanted = (route_id, route_version, speed_model, mode)
+        found = []
+        for r in self.rides():
+            if (r["routeId"], r["routeVersion"], r["speedModel"], r["mode"]) != wanted or r["status"] == "riding":
+                continue
+            with self._lock:
+                track = self._db.execute(
+                    "SELECT elapsed_s, time_s, distance_m FROM samples WHERE ride_id = ? ORDER BY i", (r["id"],)
+                ).fetchall()
+            times = section_times(track, [cuts[-1] * lap + cut for lap in range(r["laps"]) for cut in cuts])
+            laps = [times[i : i + len(cuts)] for i in range(0, len(times), len(cuts))]
+            found.append({"id": r["id"], "startedAtMs": r["startedAtMs"], "laps": laps})
+        return found
 
     def delete(self, ride_id: str) -> bool:
         with self._lock, self._db:

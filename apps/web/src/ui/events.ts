@@ -78,7 +78,7 @@ export interface Moment {
 export interface Announcement {
   title: string
   detail?: string
-  kind: 'pass' | 'lead' | 'lap'
+  kind: 'pass' | 'lead' | 'lap' | 'section'
 }
 
 /** スタート直後は順位が入り乱れるので、落ち着くまで待つ */

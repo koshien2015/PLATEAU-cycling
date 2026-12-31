@@ -1,5 +1,6 @@
 import type { Insight } from './insights'
 import type { RecoverySample } from './recovery'
+import type { SectionRide } from './sections'
 import type { RideEnd, RideMeta, RidePart, RideSample, SendResult } from './recorder'
 
 export interface SavedRide extends RideMeta {
@@ -49,6 +50,19 @@ async function get<T>(url: string): Promise<T> {
 }
 export const listRides = () => get<SavedRide[]>('/api/rides')
 export const getRide = (id: string) => get<SavedRideDetail>(`/api/rides/${id}`)
+export interface SectionQuery {
+  routeId: string
+  routeVersion: number
+  speedModel: number
+  mode: SavedRide['mode']
+  /** 1 周の中の区切り。最後が 1 周の長さ */
+  cuts: number[]
+}
+export const listSections = ({ routeId, routeVersion, speedModel, mode, cuts }: SectionQuery) => {
+  const query = new URLSearchParams({ routeId, routeVersion: String(routeVersion), speedModel: String(speedModel), mode })
+  for (const cut of cuts) query.append('cuts', String(cut))
+  return get<SectionRide[]>(`/api/sections?${query}`)
+}
 export const listInsights = () => get<Insight[]>('/api/insights')
 
 export async function deleteRide(id: string): Promise<boolean> {

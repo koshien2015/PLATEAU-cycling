@@ -2,7 +2,7 @@
 
 import pytest
 
-from gateway.analysis import Point, power_curve, recovery, steady
+from gateway.analysis import Point, power_curve, recovery, section_times, steady
 
 
 def ride(seconds, power=90, heart=140, speed=22):
@@ -130,3 +130,36 @@ def test_recovery_says_when_pedaling_went_on():
 ])
 def test_recovery_needs_both_ends(samples):
     assert recovery(samples) is None
+
+
+# ---- 区間タイム
+
+
+def track(*rows):
+    """(秒, 距離) か (途絶も含む秒, 途絶を除いた秒, 距離)"""
+    return [r if len(r) == 3 else (r[0], r[0], r[1]) for r in rows]
+
+
+def test_section_times_are_read_between_the_samples():
+    points = track(*[(t, t * 6.0) for t in range(101)])
+    assert section_times(points, [300, 450, 600]) == [50, 25, 25]
+    assert section_times(points, [301.5]) == [50.25]
+
+
+def test_sections_not_ridden_to_the_end_have_no_time():
+    assert section_times(track((0, 0), (50, 300), (60, 350)), [300, 400, 600]) == [50, None, None]
+    assert section_times([], [300]) == [None]
+
+
+def test_goal_counts_even_when_the_saved_distance_is_rounded():
+    assert section_times(track((0, 0), (100, 599.99)), [599.994]) == [100]
+
+
+def test_standing_still_belongs_to_the_section_where_it_happened():
+    assert section_times(track((0, 0), (50, 300), (80, 300), (130, 600)), [300, 600]) == [50, 80]
+
+
+def test_section_with_a_dropout_has_no_time():
+    # 途絶中は時計が止まったまま惰性で進むので、実際より速く見える
+    points = track((0, 0, 0), (50, 50, 300), (54, 50, 340), (90, 86, 600), (140, 136, 900))
+    assert section_times(points, [300, 600, 900]) == [50, None, 50]

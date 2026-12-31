@@ -201,6 +201,13 @@ button[aria-pressed='true']:focus-visible, button.primary:focus-visible { outlin
 .profile .flag { position: absolute; right: 0; top: 0; bottom: 0; width: 8px; background: repeating-conic-gradient(#fff 0 25%, #10151d 0 50%) 0 0 / 8px 8px; }
 .profile i { position: absolute; width: 18px; height: 18px; margin: -9px; border: 3px solid #0b1626; background: var(--accent); box-shadow: 0 0 0 2px #fff; transform: rotate(45deg); }
 .profile i.rival { width: 11px; height: 11px; margin: -5.5px; border: 2px solid #fff; box-shadow: none; }
+/* 区間タイム。幅は起伏図の区間に合わせる */
+.sections { display: flex; gap: 2px; margin: 4px 0 0; padding: 0; list-style: none; }
+.sections li { display: flex; flex: 1 1 0; align-items: baseline; justify-content: center; gap: 8px; min-width: 0; height: 24px; overflow: hidden; background: rgb(255 255 255 / 9%); color: var(--dim); font-size: 12px; line-height: 24px; white-space: nowrap; }
+.sections b { font: 700 15px/24px var(--display); }
+.sections li[data-state='now'] { background: rgb(255 255 255 / 22%); color: #fff; }
+.sections li[data-state='done'] b { color: #fff; }
+.sections li[data-state='best'] { background: var(--accent); color: var(--on-accent); }
 .progress { height: 8px; margin-top: 12px; background: #ffffff24; }
 .progress div { height: 100%; background: var(--accent); }
 .credit {
@@ -283,6 +290,8 @@ button[aria-pressed='true']:focus-visible, button.primary:focus-visible { outlin
 .banner[data-kind='lead'] { border-color: var(--lead); }
 .banner[data-kind='lead'] strong { color: var(--lead); }
 .banner[data-kind='lap'] { border-color: var(--down); }
+.banner[data-kind='section'] { border-color: var(--accent); }
+.banner[data-kind='section'] strong { color: var(--accent); }
 .banner[data-kind='go'] { top: 24%; padding: 0; border: 0; background: none; text-shadow: 0 4px 24px #000a; animation-name: go; }
 .banner[data-kind='go'] strong { color: var(--accent); font-size: 170px; line-height: 1; letter-spacing: 0.04em; }
 
@@ -365,6 +374,15 @@ button[aria-pressed='true']:focus-visible, button.primary:focus-visible { outlin
 .review h3 small { margin-left: 12px; color: var(--dim); font-size: 14px; font-weight: 500; }
 .review .ride-chart { --lane: 84px; grid-template-columns: 190px 1fr; margin-top: 12px; }
 .review .lane-name b { font-size: 24px; }
+
+.section-table { width: 100%; border-collapse: collapse; font-size: 15px; }
+.section-table th, .section-table td { padding: 7px 10px; border-bottom: 1px solid #ffffff1f; text-align: right; white-space: nowrap; }
+.section-table td { font-family: var(--display); font-weight: 700; }
+.section-table tr > :first-child { text-align: left; }
+.section-table thead th { color: var(--dim); font-size: 14px; font-weight: 500; }
+.section-table td small { margin-left: 8px; color: var(--dim); font-weight: 500; }
+.section-table [data-best='true'] { color: var(--accent); }
+.section-table tfoot > tr > * { border-bottom: 0; }
 
 .power-curve { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 28px; }
 .power-curve figure { margin: 0; }

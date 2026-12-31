@@ -5,6 +5,8 @@ import type { TelemetryView } from '../telemetry/client'
 import { Digits } from './Digits'
 import { formatKm, formatTime } from './format'
 import { Profile } from './Profile'
+import { SectionStrip } from './Sections'
+import type { LiveSections } from './useSections'
 
 function Metric(p: { id: string; label: string; value: string; unit?: string; className?: string }) {
   return (
@@ -31,9 +33,11 @@ interface Props {
   rivals: Standing[]
   /** 相手の強さ。1 人で走るときは null */
   rivalW: number | null
+  /** 走行中だけ出す */
+  sections?: LiveSections
 }
 
-export function Hud({ ride, view, mock, route, laps, rivals, rivalW }: Props) {
+export function Hud({ ride, view, mock, route, laps, rivals, rivalW, sections }: Props) {
   const progress = (ride.distanceM / (route.lengthM * laps)) * 100
   const sky = route.kind === 'sky'
   const lap = Math.min(laps, Math.floor(ride.distanceM / route.lengthM) + 1)
@@ -80,6 +84,7 @@ export function Hud({ ride, view, mock, route, laps, rivals, rivalW }: Props) {
       >
         {sky ? <Profile route={route} distanceM={ride.distanceM} rivals={rivals} /> : <div className="progress"><div style={{ width: `${progress}%` }} /></div>}
       </div>
+      {sections && <SectionStrip live={sections} timeS={ride.rideTimeS} />}
     </section>
   )
 }

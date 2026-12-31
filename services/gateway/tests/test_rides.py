@@ -236,3 +236,33 @@ def test_rides_saved_by_the_first_version_are_kept(path):
         with client_for(app_for(path)) as c:
             assert len(c.get(f"/api/rides/{ID}").json()["samples"]) == 10
             assert put_after(c).status_code == 204
+
+
+SECTIONS = {"routeId": "sky", "routeVersion": 1, "speedModel": 3, "mode": "mock", "cuts": [30, 60]}
+
+
+def sections(c, **kw):
+    return c.get("/api/sections", params={**SECTIONS, **kw})
+
+
+def test_section_times_for_every_lap_of_rides_on_the_same_course(client):
+    put(client, body(count=21, laps=2, lengthM=120, end={**END, "timeS": 20, "distanceM": 120}))
+    for i, change in enumerate([{"routeId": "street"}, {"routeVersion": 2}, {"speedModel": 4}]):
+        put(client, body(count=21, end=END, **change), ride=f"{i:032x}")
+    assert sections(client).json() == [{"id": ID, "startedAtMs": 1_790_000_000_000, "laps": [[5, 5], [5, 5]]}]
+    assert sections(client, mode="ble").json() == []
+
+
+def test_sections_of_an_unfinished_ride_count_but_not_one_in_progress(client):
+    put(client, body(count=8))
+    assert sections(client).json() == []
+    put(client, body(count=8, end={**END, "status": "ended", "timeS": 7, "distanceM": 42}))
+    assert sections(client).json()[0]["laps"] == [[5, None]]
+
+
+def test_section_request_is_checked(client, path):
+    for bad in ([], [60, 30], [0, 30], [30, 30], ["x"], list(range(1, 60))):
+        assert sections(client, cuts=bad).status_code == 422
+    assert sections(client, mode="x").status_code == 422
+    with client_for(app_for(path.with_name("other.db")), login=False) as c:
+        assert sections(c).status_code == 401

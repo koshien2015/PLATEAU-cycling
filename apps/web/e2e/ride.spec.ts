@@ -342,6 +342,7 @@ test.describe('過去の自分とのレース', () => {
     const samples = Array.from({ length: Math.ceil(timeS) }, (_, i) => ({
       elapsedS: i, timeS: i, distanceM: i * mps, speedKph: mps * 3.6, powerW: 80, heartRateBpm: 120, cadenceRpm: 75, x: 0, others: [],
     }))
+    samples.push({ ...samples.at(-1)!, elapsedS: timeS, timeS, distanceM: lengthM })
     const res = await page.request.put(`${gateway.origin}/api/rides/${String(n).repeat(32)}`, {
       headers: { Origin: gateway.origin },
       data: {
@@ -386,6 +387,10 @@ test.describe('過去の自分とのレース', () => {
     await expect(id(page, 'race')).toContainText('/ 2 人')
     await expect(id(page, 'race')).toContainText('自己ベスト')
     await expect(id(page, 'gap-ghost1')).toHaveText(/^(\d+\.\d|\d+:\d\d)$/)
+    // 途中でやめた走行も含めたベストを、区間ごとに示す
+    await expect(id(page, 'section-1')).toHaveAttribute('data-state', 'now')
+    await expect(id(page, 'section-1')).toContainText('ベスト 1:00.0')
+    await expect(id(page, 'section-2')).toHaveText('S2▼1:00.0')
     await moved(page, 0)
     await id(page, 'pause').click()
     await id(page, 'show-ghosts').click()
@@ -393,6 +398,9 @@ test.describe('過去の自分とのレース', () => {
     await id(page, 'resume').click()
     await expect(id(page, 'race')).toHaveCount(0)
 
+    await expect(id(page, 'section-1')).toHaveAttribute('data-state', 'best', { timeout: 90_000 })
+    await expect(id(page, 'section-1')).toHaveText(/^S1▲−\d+\.\d$/)
+    await expect(id(page, 'section-2')).toHaveAttribute('data-state', 'now')
     await expect(id(page, 'result')).toContainText('ゴール', { timeout: 110_000 })
     await expect(id(page, 'results').locator('tr')).toHaveCount(2)
     await expect(id(page, 'new-best')).toBeVisible()
@@ -402,10 +410,13 @@ test.describe('過去の自分とのレース', () => {
     expect(saved).toMatchObject({ status: 'finished', rivalW: null, rivals: [{ id: 'ghost1', name: '自己ベスト' }] })
 
     await expect(id(page, 'power-best')).toContainText('5秒 300 W')
+    await expect(id(page, 'section-best')).toHaveText(/^区間ベスト：S1 上り −\d+\.\d 秒・S2 下り −\d+\.\d 秒$/)
 
     // ゴールのあと 1 分の心拍は、途中で「振り返る」を押しても測り続けて、走行に加える
     await expect(id(page, 'recovery')).toContainText('足を止めて')
     await id(page, 'look-back').click()
+    await expect(id(page, 'section-table').locator('tbody tr')).toHaveCount(2)
+    await expect(id(page, 'section-table').locator('tbody tr').first()).toContainText('この走行')
     await expect(id(page, 'fitness-recovery')).toContainText('測っていません')
     await expect(id(page, 'recovery')).toContainText('足を止めて')
     await expect(id(page, 'fitness-recovery')).toContainText('112 → 112 bpm', { timeout: 80_000 })
