@@ -33,21 +33,29 @@ export const toLonLat = ([lon, lat], [east, north]) => [
   lat + north / (RAD * EARTH_M),
 ]
 
-/** 起伏の設計 [1 周の割合, 基準からの高さ]。長い上り、短い急坂、ゴール前の小さなこぶ */
+/** 起伏の設計 [1 周の割合, 基準からの高さ] の、設定で決めないときの形。長い上り、短い急坂、ゴール前の小さなこぶ */
 const PROFILE = [[0, 0], [0.1, 1], [0.29, 30], [0.35, 29], [0.41, 18], [0.46, 27], [0.6, 3], [0.74, 0], [0.8, 10], [0.87, 0], [1, 0]]
-export function designedHeight(t) {
-  const i = PROFILE.findIndex(([at]) => at >= t)
-  if (i <= 0) return PROFILE[0][1]
-  const [[a, x], [b, y]] = [PROFILE[i - 1], PROFILE[i]]
+export function designedHeight(t, profile = PROFILE) {
+  const i = profile.findIndex(([at]) => at >= t)
+  if (i <= 0) return profile[0][1]
+  const [[a, x], [b, y]] = [profile[i - 1], profile[i]]
   const k = (t - a) / (b - a)
   return x + (y - x) * k * k * (3 - 2 * k)
+}
+
+/** 手で書く起伏の設計を確かめる。周回なので、始まりと終わりは同じ高さにする */
+export function checkProfile(profile) {
+  const ok = Array.isArray(profile) && profile.length >= 2 &&
+    profile.every((p, i) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite) && (i === 0 || p[0] > profile[i - 1][0])) &&
+    profile[0][0] === 0 && profile.at(-1)[0] === 1 && profile[0][1] === profile.at(-1)[1]
+  if (!ok) throw new Error('profile は [1 周の割合, 高さ m] を 0 から 1 まで順に並べ、最初と最後の高さをそろえてください')
 }
 
 /**
  * 設計した高さを、建物の上（obstacles + 余裕）を必ず越えるように持ち上げる。
  * 勾配の上限を守るため、手前から上り始める。周回なので端はつながっている。
  */
-export function deckHeights(obstacles, baseM, { stepM = 5, clearM = 5, maxGrade = 0.055, smoothM = 60 } = {}) {
+export function deckHeights(obstacles, baseM, { stepM = 5, clearM = 5, maxGrade = 0.055, smoothM = 60, profile = PROFILE } = {}) {
   const n = obstacles.length
   const gap = (i, j) => Math.min(Math.abs(i - j), n - Math.abs(i - j)) * stepM
   const window = Math.round(smoothM / 2 / stepM)
@@ -58,7 +66,7 @@ export function deckHeights(obstacles, baseM, { stepM = 5, clearM = 5, maxGrade 
     return top + clearM
   })
   const raised = need.map((_, i) => {
-    let h = baseM + designedHeight(i / n)
+    let h = baseM + designedHeight(i / n, profile)
     for (let j = 0; j < n; j++) h = Math.max(h, need[j] - maxGrade * gap(i, j))
     return h
   })

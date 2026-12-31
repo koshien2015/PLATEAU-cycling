@@ -1,11 +1,11 @@
 // 空中回廊のコースを作る。走る場所の下の地形と建物の高さを PLATEAU から測り、ぶつからない高さにする。
 // 使い方: node scripts/build-sky-course.mjs data/routes/local/<id>.config.json
-// 設定: { id, version, name, center: [経度, 緯度], rotationDeg, lengthM, aboveGroundM, buildingTilesets }
+// 設定: { id, version, name, center: [経度, 緯度], rotationDeg, lengthM, aboveGroundM, buildingTilesets, 省略可: profile, maxGrade }
 import { createReadStream, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { dirname, extname, join, normalize } from 'node:path'
-import { deckHeights, loopPoints, toLonLat, wavyLoop } from './sky-course.mjs'
+import { checkProfile, deckHeights, loopPoints, toLonLat, wavyLoop } from './sky-course.mjs'
 
 const configFile = process.argv[2]
 if (!configFile?.endsWith('.config.json')) {
@@ -13,6 +13,7 @@ if (!configFile?.endsWith('.config.json')) {
   process.exit(1)
 }
 const config = JSON.parse(readFileSync(configFile, 'utf8'))
+if (config.profile) checkProfile(config.profile)
 const STEP_M = 5
 /** 路面の半分の幅と手すり、余裕を含めて建物を避ける幅 */
 const SIDES_M = [-7, 0, 7]
@@ -71,7 +72,7 @@ const rows = local.slice(0, -1).map((_, i) => measured.slice(i * SIDES_M.length,
 const ground = rows.map((row) => row[1][0])
 const tops = rows.map((row) => Math.max(...row.flat()))
 const base = ground.reduce((a, b) => a + b) / ground.length + config.aboveGroundM
-const deck = deckHeights(tops, base, { stepM: STEP_M })
+const deck = deckHeights(tops, base, { stepM: STEP_M, profile: config.profile, maxGrade: config.maxGrade })
 const at = (values, i) => +values[i % values.length].toFixed(2)
 const out = configFile.replace(/\.config\.json$/, '.geojson')
 writeFileSync(out, JSON.stringify({

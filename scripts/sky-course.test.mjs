@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { deckHeights, loopPoints, wavyLoop } from './sky-course.mjs'
+import { checkProfile, deckHeights, loopPoints, wavyLoop } from './sky-course.mjs'
 
 const grades = (h, stepM = 5) => h.map((x, i) => (h[(i + 1) % h.length] - x) / stepM)
 
@@ -27,4 +27,23 @@ test('高い建物は手前から上って越える', () => {
   const h = deckHeights(tops, 40)
   tops.forEach((top, i) => assert.ok(h[i] >= top + 4.9, `${i}: ${h[i]}`))
   assert.ok(Math.max(...grades(h).map(Math.abs)) < 0.07)
+})
+
+test('起伏の設計と勾配の上限を、コースごとに変えられる', () => {
+  const profile = [[0, 4], [0.2, 0], [0.5, 8], [0.7, 1], [1, 4]]
+  const h = deckHeights(Array(640).fill(0), 34, { profile, maxGrade: 0.02 })
+  assert.ok(Math.abs(Math.min(...h) - 34) < 0.2 && Math.abs(Math.max(...h) - 42) < 0.2)
+  assert.ok(Math.max(...grades(h).map(Math.abs)) < 0.021)
+  const tops = Array(640).fill(0)
+  tops.fill(50, 300, 304)
+  const over = deckHeights(tops, 34, { profile, maxGrade: 0.02 })
+  assert.ok(over[302] >= 54.9)
+  assert.ok(Math.max(...grades(over).map(Math.abs)) < 0.021)
+})
+
+test('起伏の設計の書き間違いは、何が悪いかを知らせる', () => {
+  checkProfile([[0, 1], [0.5, 8], [1, 1]])
+  for (const bad of [[], [[0, 1]], [[0.1, 0], [1, 0]], [[0, 0], [0.9, 0]], [[0, 0], [0.5, 1], [0.5, 2], [1, 0]], [[0, 0], [1, 5]], [[0, 0], [0.5, 'a'], [1, 0]], 'x']) {
+    assert.throws(() => checkProfile(bad), /profile/)
+  }
 })
