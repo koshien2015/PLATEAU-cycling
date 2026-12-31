@@ -1,7 +1,7 @@
 import { gradeAt, loadRoute, type Route } from './route'
 
 const files = import.meta.glob<string>(
-  ['../../../../data/routes/sample*.geojson', '../../../../data/routes/local/*.geojson'],
+  ['../../../../data/routes/*.geojson', '../../../../data/routes/local/*.geojson'],
   { query: '?raw', import: 'default', eager: true },
 )
 

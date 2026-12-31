@@ -8,7 +8,7 @@ playwright-report/
 captures/
 *.tsbuildinfo
 
-# 走行コースの実座標（場所が分かるため Git に入れない）
+# 自分で作った走行コース（自宅の近くなど、場所を知られたくないものを含むため Git に入れない）
 data/routes/local/
 
 # 走行記録

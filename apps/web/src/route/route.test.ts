@@ -5,9 +5,8 @@ import { headingAt, loadRoute, positionAt } from './route'
 
 const dir = join(import.meta.dirname, '../../../../data/routes')
 const read = (file: string) => loadRoute(JSON.parse(readFileSync(join(dir, file), 'utf8')))
-const local = existsSync(join(dir, 'local'))
-  ? readdirSync(join(dir, 'local')).filter((f) => f.endsWith('.geojson')).map((f) => `local/${f}`)
-  : []
+const files = ['.', 'local'].flatMap((folder) =>
+  existsSync(join(dir, folder)) ? readdirSync(join(dir, folder)).filter((f) => f.endsWith('.geojson')).map((f) => `${folder}/${f}`) : [])
 
 test('交差する道は省略でき、あれば座標の列として読む', () => {
   const coords = [[140, 36], [140, 36.001]]
@@ -26,7 +25,7 @@ const line = (coords: number[][], props: object = {}) =>
     geometry: { type: 'LineString', coordinates: coords.map(([lon, lat, h = 0]) => [lon, lat, h]) },
   })
 
-describe.each(['sample.geojson', 'sample-sky.geojson', ...local])('%s', (file) => {
+describe.each(files)('%s', (file) => {
   const route = read(file)
 
   test('間隔・高さ・勾配が妥当', () => {

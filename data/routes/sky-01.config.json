@@ -1,0 +1,16 @@
+{
+  "id": "sky-01",
+  "version": 1,
+  "name": "空中回廊 5km",
+  "center": [
+    139.70884886108695,
+    35.71830122036372
+  ],
+  "rotationDeg": 60,
+  "lengthM": 5000,
+  "aboveGroundM": 36,
+  "buildingTilesets": [
+    "13104-bldg-lod2-texture-2025",
+    "13116-bldg-lod2-texture-2025"
+  ]
+}

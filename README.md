@@ -94,7 +94,7 @@ uv run --directory services/gateway python -m gateway.sensors.ble_cli scan
 
 ## コースを追加する
 
-走る場所が分かるデータは Git に入れず、`data/routes/local/` に置きます。このフォルダにコースがないときは、架空のサンプルコースになります。
+空中回廊のコースは 2 つ入っています（`data/routes/`）。坂のゆるい 1 周 3.2km と、上り下りのきつい 1 周 5km です。自分で作ったコースは `data/routes/local/` に置きます。このフォルダは Git に入らないので、自宅の近くのコースも公開されません。
 
 1. [OpenStreetMap](https://www.openstreetmap.org/) で、走りたい道路の way の ID を順に調べます。
 2. `data/routes/local/<コースの id>.config.json` を作ります。
@@ -133,14 +133,14 @@ uv run --directory services/gateway python -m gateway.sensors.ble_cli scan
 
 ```json
 {
-  "id": "sky-02", "version": 1, "name": "コースの表示名",
+  "id": "sky-03", "version": 1, "name": "コースの表示名",
   "center": [139.0, 35.0], "rotationDeg": 0, "lengthM": 5000, "aboveGroundM": 36,
   "buildingTilesets": ["<市区町村コード>-bldg-lod2-texture-2025"]
 }
 ```
 
 ```powershell
-node scripts/build-sky-course.mjs data/routes/local/sky-02.config.json
+node scripts/build-sky-course.mjs data/routes/local/sky-03.config.json
 pnpm --filter web build
 ```
 
@@ -282,7 +282,7 @@ pnpm --filter web dev    # http://localhost:5173/?code=<接続コード> を開�
 
 ## ライセンスとデータの出典
 
-このリポジトリのコードと文書は [MIT ライセンス](LICENSE)です。地図のデータ、ライブラリ、書体は含まず、それぞれの条件に従います。地図のデータはリポジトリに入れておらず、使うときに提供元から取得します。サンプルのコースと建物は架空のものです。`docs/images` の画像に写っている街並みは PLATEAU などのデータを加工したもので、下の表の条件に従います。
+このリポジトリのコードと文書は [MIT ライセンス](LICENSE)です。地図のデータ、ライブラリ、書体は含まず、それぞれの条件に従います。建物、地形、航空写真はリポジトリに入れておらず、使うときに提供元から取得します。空中回廊のコース（`data/routes/sky-*.geojson`）の高さは、PLATEAU の地形と建物の高さを加工して作ったもので、下の表の条件に従います。サンプルのコースと建物は架空のものです。`docs/images` の画像に写っている街並みは PLATEAU などのデータを加工したもので、下の表の条件に従います。
 
 | データ | 提供元 | 条件 |
 |---|---|---|
